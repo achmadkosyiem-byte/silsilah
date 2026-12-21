@@ -1,0 +1,211 @@
+import type { Timestamp } from 'firebase/firestore';
+
+export type TabKey = 'tree' | 'members' | 'gallery' | 'calendar' | 'chat' | 'board';
+
+export type Gender = 'L' | 'P';
+export type BoardRoleCode = 'ketua' | 'wakil' | 'sekretaris' | 'bendahara' | 'koordinator' | 'arsiparis';
+export type RequestStatus = 'pending' | 'approved' | 'rejected';
+export type RelationType = 'child' | 'spouse' | 'parent' | 'root';
+export type EventCategory = 'arisan' | 'reuni' | 'rapat' | 'syukuran' | 'lainnya';
+export type RsvpStatus = 'hadir' | 'mungkin' | 'tidak';
+export type ChatChannel = 'umum' | 'acara' | 'pengurus';
+export type NotificationType = 'request' | 'approved' | 'rejected' | 'event' | 'photo' | 'birthday' | 'announcement';
+export type NotificationScope = 'all' | 'admins' | 'user';
+
+export interface AdminRole {
+  uid: string;
+  role: BoardRoleCode;
+  displayName: string;
+  appointedBy: string;
+  createdAt?: Timestamp;
+}
+
+export interface UserProfile {
+  uid: string;
+  displayName: string;
+  nickname: string;
+  photoUrl: string;
+  memberId: string;
+  city: string;
+  occupation: string;
+  bio: string;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export interface UserPrivateContact {
+  uid: string;
+  email: string;
+  phone: string;
+  whatsapp: string;
+  address: string;
+  emergencyContact: string;
+  updatedAt?: Timestamp;
+}
+
+export interface FamilyMember {
+  id: string;
+  fullName: string;
+  nickname: string;
+  gender: Gender;
+  generation: number;
+  branch: string;
+  birthDate: string;
+  deathDate: string;
+  birthPlace: string;
+  city: string;
+  occupation: string;
+  bio: string;
+  photoUrl: string;
+  anniversaryDate: string;
+  parentId: string;
+  spouseId: string;
+  relationLabel: string;
+  linkedUid: string;
+  isAlive: boolean;
+  boardRole: string;
+  createdBy: string;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export interface MemberRequest {
+  id: string;
+  submittedBy: string;
+  submittedByName: string;
+  fullName: string;
+  nickname: string;
+  gender: Gender;
+  generation: number;
+  branch: string;
+  birthDate: string;
+  deathDate?: string;
+  isAlive?: boolean;
+  birthPlace: string;
+  city: string;
+  occupation: string;
+  bio: string;
+  anniversaryDate: string;
+  targetMemberId: string;
+  targetMemberName: string;
+  relationType: RelationType;
+  verificationCodeHash: string;
+  securityAnswer: string;
+  verificationNote: string;
+  status: RequestStatus;
+  reviewedBy: string;
+  reviewNote: string;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export interface BoardContact {
+  id: string;
+  memberId: string;
+  name: string;
+  roleTitle: string;
+  division: string;
+  period: string;
+  workPhone: string;
+  workEmail: string;
+  region: string;
+  orderIndex: number;
+  visibility: 'family';
+  createdBy: string;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export interface PhotoAlbum {
+  id: string;
+  title: string;
+  description: string;
+  coverUrl: string;
+  year: number;
+  visibility: 'family';
+  createdBy: string;
+  createdByName: string;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export interface GalleryPhoto {
+  id: string;
+  albumId: string;
+  title: string;
+  caption: string;
+  imageUrl: string;
+  takenDate: string;
+  uploaderId: string;
+  uploaderName: string;
+  visibility: 'family';
+  createdAt?: Timestamp;
+}
+
+export interface FamilyEvent {
+  id: string;
+  title: string;
+  category: EventCategory;
+  date: string;
+  time: string;
+  location: string;
+  description: string;
+  organizerName: string;
+  createdBy: string;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export interface EventRsvp {
+  uid: string;
+  eventId: string;
+  userName: string;
+  status: RsvpStatus;
+  guestCount: number;
+  note: string;
+  updatedAt?: Timestamp;
+}
+
+export interface ChatMessage {
+  id: string;
+  channel: ChatChannel;
+  ciphertext: string;
+  iv: string;
+  keyHint: string;
+  senderId: string;
+  senderName: string;
+  senderIsAdmin: boolean;
+  createdAt?: Timestamp;
+}
+
+export interface FamilyNotification {
+  id: string;
+  title: string;
+  body: string;
+  type: NotificationType;
+  targetScope: NotificationScope;
+  targetUid: string;
+  relatedTab: string;
+  createdBy: string;
+  createdAt?: Timestamp;
+}
+
+export interface SecuritySettings {
+  codeHash: string;
+  securityQuestion: string;
+  chatKeyHint: string;
+  familyName: string;
+  originCity: string;
+  updatedBy: string;
+  updatedAt?: Timestamp;
+}
+
+export interface UpcomingReminder {
+  id: string;
+  memberId: string;
+  memberName: string;
+  kind: 'birthday' | 'anniversary';
+  dateStr: string;
+  daysUntil: number;
+  turningYears: number | null;
+}

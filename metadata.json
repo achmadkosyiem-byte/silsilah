@@ -1,0 +1,6 @@
+{
+  "name": "Sanak — Silsilah Keluarga Interaktif",
+  "description": "Aplikasi web dan Android (PWA) untuk mencatat silsilah keluarga dinamis, profil anggota, galeri foto bersama, kalender acara, struktur pengurus, persetujuan keamanan, dan obrolan grup terenkripsi.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

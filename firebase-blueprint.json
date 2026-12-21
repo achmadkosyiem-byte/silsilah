@@ -1,0 +1,311 @@
+{
+  "entities": {
+    "AdminRole": {
+      "title": "AdminRole",
+      "description": "Pengurus keluarga dengan hak persetujuan anggota dan moderasi.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "role": { "type": "string", "enum": ["ketua", "wakil", "sekretaris", "bendahara", "koordinator", "arsiparis"] },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "appointedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "role", "displayName", "appointedBy", "createdAt"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Profil publik internal keluarga untuk akun yang masuk (tanpa PII sensitif).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "nickname": { "type": "string", "maxLength": 40 },
+        "photoUrl": { "type": "string", "maxLength": 500 },
+        "memberId": { "type": "string", "maxLength": 128 },
+        "city": { "type": "string", "maxLength": 80 },
+        "occupation": { "type": "string", "maxLength": 100 },
+        "bio": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "nickname", "photoUrl", "memberId", "city", "occupation", "bio", "createdAt", "updatedAt"]
+    },
+    "UserPrivateContact": {
+      "title": "UserPrivateContact",
+      "description": "Data kontak pribadi (PII) yang terisolasi khusus pemilik dan pengurus.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "maxLength": 160 },
+        "phone": { "type": "string", "maxLength": 32 },
+        "whatsapp": { "type": "string", "maxLength": 32 },
+        "address": { "type": "string", "maxLength": 250 },
+        "emergencyContact": { "type": "string", "maxLength": 160 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "phone", "whatsapp", "address", "emergencyContact", "updatedAt"]
+    },
+    "FamilyMember": {
+      "title": "FamilyMember",
+      "description": "Simpul anggota keluarga resmi dalam pohon silsilah.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fullName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "nickname": { "type": "string", "maxLength": 40 },
+        "gender": { "type": "string", "enum": ["L", "P"] },
+        "generation": { "type": "number" },
+        "branch": { "type": "string", "maxLength": 80 },
+        "birthDate": { "type": "string", "maxLength": 10 },
+        "deathDate": { "type": "string", "maxLength": 10 },
+        "birthPlace": { "type": "string", "maxLength": 80 },
+        "city": { "type": "string", "maxLength": 80 },
+        "occupation": { "type": "string", "maxLength": 100 },
+        "bio": { "type": "string", "maxLength": 600 },
+        "photoUrl": { "type": "string", "maxLength": 500 },
+        "anniversaryDate": { "type": "string", "maxLength": 10 },
+        "parentId": { "type": "string", "maxLength": 128 },
+        "spouseId": { "type": "string", "maxLength": 128 },
+        "relationLabel": { "type": "string", "maxLength": 60 },
+        "linkedUid": { "type": "string", "maxLength": 128 },
+        "isAlive": { "type": "boolean" },
+        "boardRole": { "type": "string", "maxLength": 60 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "fullName", "nickname", "gender", "generation", "branch", "birthDate", "deathDate", "birthPlace", "city", "occupation", "bio", "photoUrl", "anniversaryDate", "parentId", "spouseId", "relationLabel", "linkedUid", "isAlive", "boardRole", "createdBy", "createdAt", "updatedAt"]
+    },
+    "MemberRequest": {
+      "title": "MemberRequest",
+      "description": "Pengajuan penambahan anggota keluarga baru yang memerlukan persetujuan pengurus dan verifikasi keamanan.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "submittedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "submittedByName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "fullName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "nickname": { "type": "string", "maxLength": 40 },
+        "gender": { "type": "string", "enum": ["L", "P"] },
+        "generation": { "type": "number" },
+        "branch": { "type": "string", "maxLength": 80 },
+        "birthDate": { "type": "string", "maxLength": 10 },
+        "deathDate": { "type": "string", "maxLength": 10 },
+        "isAlive": { "type": "boolean" },
+        "birthPlace": { "type": "string", "maxLength": 80 },
+        "city": { "type": "string", "maxLength": 80 },
+        "occupation": { "type": "string", "maxLength": 100 },
+        "bio": { "type": "string", "maxLength": 400 },
+        "anniversaryDate": { "type": "string", "maxLength": 10 },
+        "targetMemberId": { "type": "string", "maxLength": 128 },
+        "targetMemberName": { "type": "string", "maxLength": 100 },
+        "relationType": { "type": "string", "enum": ["child", "spouse", "parent", "root"] },
+        "verificationCodeHash": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "securityAnswer": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "verificationNote": { "type": "string", "maxLength": 300 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "reviewedBy": { "type": "string", "maxLength": 128 },
+        "reviewNote": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "submittedBy", "submittedByName", "fullName", "nickname", "gender", "generation", "branch", "birthDate", "deathDate", "isAlive", "birthPlace", "city", "occupation", "bio", "anniversaryDate", "targetMemberId", "targetMemberName", "relationType", "verificationCodeHash", "securityAnswer", "verificationNote", "status", "reviewedBy", "reviewNote", "createdAt", "updatedAt"]
+    },
+    "BoardContact": {
+      "title": "BoardContact",
+      "description": "Struktur kepengurusan dan daftar kontak resmi keluarga.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "memberId": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "roleTitle": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "division": { "type": "string", "maxLength": 80 },
+        "period": { "type": "string", "maxLength": 40 },
+        "workPhone": { "type": "string", "maxLength": 32 },
+        "workEmail": { "type": "string", "maxLength": 160 },
+        "region": { "type": "string", "maxLength": 80 },
+        "orderIndex": { "type": "number" },
+        "visibility": { "type": "string", "enum": ["family"] },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "memberId", "name", "roleTitle", "division", "period", "workPhone", "workEmail", "region", "orderIndex", "visibility", "createdBy", "createdAt", "updatedAt"]
+    },
+    "PhotoAlbum": {
+      "title": "PhotoAlbum",
+      "description": "Album foto kenangan keluarga bersama.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "description": { "type": "string", "maxLength": 400 },
+        "coverUrl": { "type": "string", "maxLength": 500 },
+        "year": { "type": "number" },
+        "visibility": { "type": "string", "enum": ["family"] },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdByName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "description", "coverUrl", "year", "visibility", "createdBy", "createdByName", "createdAt", "updatedAt"]
+    },
+    "GalleryPhoto": {
+      "title": "GalleryPhoto",
+      "description": "Foto kenangan dalam album keluarga bersama.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "albumId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "caption": { "type": "string", "maxLength": 400 },
+        "imageUrl": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "takenDate": { "type": "string", "maxLength": 20 },
+        "uploaderId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "uploaderName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "visibility": { "type": "string", "enum": ["family"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "albumId", "title", "caption", "imageUrl", "takenDate", "uploaderId", "uploaderName", "visibility", "createdAt"]
+    },
+    "FamilyEvent": {
+      "title": "FamilyEvent",
+      "description": "Acara kalender keluarga terintegrasi.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "category": { "type": "string", "enum": ["arisan", "reuni", "rapat", "syukuran", "lainnya"] },
+        "date": { "type": "string", "minLength": 10, "maxLength": 10 },
+        "time": { "type": "string", "maxLength": 10 },
+        "location": { "type": "string", "maxLength": 180 },
+        "description": { "type": "string", "maxLength": 600 },
+        "organizerName": { "type": "string", "maxLength": 100 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "category", "date", "time", "location", "description", "organizerName", "createdBy", "createdAt", "updatedAt"]
+    },
+    "EventRsvp": {
+      "title": "EventRsvp",
+      "description": "Konfirmasi kehadiran acara keluarga per anggota.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "eventId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "status": { "type": "string", "enum": ["hadir", "mungkin", "tidak"] },
+        "guestCount": { "type": "number" },
+        "note": { "type": "string", "maxLength": 200 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "eventId", "userName", "status", "guestCount", "note", "updatedAt"]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Pesan obrolan grup keluarga terenkripsi AES-GCM-256.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "channel": { "type": "string", "enum": ["umum", "pengurus", "acara"] },
+        "ciphertext": { "type": "string", "minLength": 1, "maxLength": 4000 },
+        "iv": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "keyHint": { "type": "string", "maxLength": 40 },
+        "senderId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "senderName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "senderIsAdmin": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "channel", "ciphertext", "iv", "keyHint", "senderId", "senderName", "senderIsAdmin", "createdAt"]
+    },
+    "FamilyNotification": {
+      "title": "FamilyNotification",
+      "description": "Notifikasi real-time untuk seluruh anggota atau pengurus.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "body": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "type": { "type": "string", "enum": ["request", "approved", "rejected", "event", "photo", "birthday", "announcement"] },
+        "targetScope": { "type": "string", "enum": ["all", "admins", "user"] },
+        "targetUid": { "type": "string", "maxLength": 128 },
+        "relatedTab": { "type": "string", "maxLength": 40 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "body", "type", "targetScope", "targetUid", "relatedTab", "createdBy", "createdAt"]
+    },
+    "SecuritySettings": {
+      "title": "SecuritySettings",
+      "description": "Pengaturan verifikasi keamanan tambahan untuk penambahan anggota dan petunjuk kunci enkripsi.",
+      "type": "object",
+      "properties": {
+        "codeHash": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "securityQuestion": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "chatKeyHint": { "type": "string", "maxLength": 80 },
+        "familyName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "originCity": { "type": "string", "maxLength": 80 },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["codeHash", "securityQuestion", "chatKeyHint", "familyName", "originCity", "updatedBy", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminRole" },
+      "description": "Daftar pengurus keluarga yang berhak menyetujui anggota baru."
+    },
+    "/users/{uid}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Profil dasar anggota yang terhubung dengan akun."
+    },
+    "/users/{uid}/private/contact": {
+      "schema": { "$ref": "#/entities/UserPrivateContact" },
+      "description": "Informasi kontak pribadi (PII) terisolasi."
+    },
+    "/familyMembers/{memberId}": {
+      "schema": { "$ref": "#/entities/FamilyMember" },
+      "description": "Data simpul silsilah keluarga resmi."
+    },
+    "/memberRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/MemberRequest" },
+      "description": "Antrean persetujuan penambahan anggota baru."
+    },
+    "/boardContacts/{contactId}": {
+      "schema": { "$ref": "#/entities/BoardContact" },
+      "description": "Struktur kepengurusan dan kontak resmi."
+    },
+    "/albums/{albumId}": {
+      "schema": { "$ref": "#/entities/PhotoAlbum" },
+      "description": "Album foto kenangan keluarga."
+    },
+    "/photos/{photoId}": {
+      "schema": { "$ref": "#/entities/GalleryPhoto" },
+      "description": "Foto-foto dalam album keluarga."
+    },
+    "/events/{eventId}": {
+      "schema": { "$ref": "#/entities/FamilyEvent" },
+      "description": "Kalender acara keluarga."
+    },
+    "/events/{eventId}/rsvps/{uid}": {
+      "schema": { "$ref": "#/entities/EventRsvp" },
+      "description": "Konfirmasi kehadiran per anggota untuk acara keluarga."
+    },
+    "/chatMessages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Pesan obrolan grup keluarga terenkripsi."
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/FamilyNotification" },
+      "description": "Notifikasi real-time lintas perangkat."
+    },
+    "/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/SecuritySettings" },
+      "description": "Konfigurasi nama keluarga, pertanyaan keamanan, dan hash kode verifikasi."
+    }
+  }
+}

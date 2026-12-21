@@ -1,0 +1,387 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // 1. Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 2. Reusable Primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(uid) {
+      return isVerified() && request.auth.uid == uid;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isAdmin() {
+      return isVerified() && (
+        request.auth.token.email == 'achmadkosyiem@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isSafeStr(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    // 3. Entity Validation Blueprints
+    function isValidAdminRole(data) {
+      return data.keys().hasAll(['uid', 'role', 'displayName', 'appointedBy', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'role', 'displayName', 'appointedBy', 'createdAt']) &&
+        isValidId(data.uid) &&
+        data.role in ['ketua', 'wakil', 'sekretaris', 'bendahara', 'koordinator', 'arsiparis'] &&
+        isSafeStr(data.displayName, 1, 100) &&
+        isSafeStr(data.appointedBy, 1, 128) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'nickname', 'photoUrl', 'memberId', 'city', 'occupation', 'bio', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'displayName', 'nickname', 'photoUrl', 'memberId', 'city', 'occupation', 'bio', 'createdAt', 'updatedAt']) &&
+        isValidId(data.uid) &&
+        isSafeStr(data.displayName, 1, 100) &&
+        isSafeStr(data.nickname, 0, 40) &&
+        isSafeStr(data.photoUrl, 0, 500) &&
+        isSafeStr(data.memberId, 0, 128) &&
+        isSafeStr(data.city, 0, 80) &&
+        isSafeStr(data.occupation, 0, 100) &&
+        isSafeStr(data.bio, 0, 500) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidUserPrivateContact(data) {
+      return data.keys().hasAll(['uid', 'email', 'phone', 'whatsapp', 'address', 'emergencyContact', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'phone', 'whatsapp', 'address', 'emergencyContact', 'updatedAt']) &&
+        isValidId(data.uid) &&
+        isSafeStr(data.email, 0, 160) &&
+        isSafeStr(data.phone, 0, 32) &&
+        isSafeStr(data.whatsapp, 0, 32) &&
+        isSafeStr(data.address, 0, 250) &&
+        isSafeStr(data.emergencyContact, 0, 160) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidFamilyMember(data) {
+      return data.keys().hasAll(['id', 'fullName', 'nickname', 'gender', 'generation', 'branch', 'birthDate', 'deathDate', 'birthPlace', 'city', 'occupation', 'bio', 'photoUrl', 'anniversaryDate', 'parentId', 'spouseId', 'relationLabel', 'linkedUid', 'isAlive', 'boardRole', 'createdBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'fullName', 'nickname', 'gender', 'generation', 'branch', 'birthDate', 'deathDate', 'birthPlace', 'city', 'occupation', 'bio', 'photoUrl', 'anniversaryDate', 'parentId', 'spouseId', 'relationLabel', 'linkedUid', 'isAlive', 'boardRole', 'createdBy', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        isSafeStr(data.fullName, 1, 100) &&
+        isSafeStr(data.nickname, 0, 40) &&
+        data.gender in ['L', 'P'] &&
+        data.generation is number && data.generation >= 1 && data.generation <= 12 &&
+        isSafeStr(data.branch, 0, 80) &&
+        isSafeStr(data.birthDate, 0, 10) &&
+        isSafeStr(data.deathDate, 0, 10) &&
+        isSafeStr(data.birthPlace, 0, 80) &&
+        isSafeStr(data.city, 0, 80) &&
+        isSafeStr(data.occupation, 0, 100) &&
+        isSafeStr(data.bio, 0, 600) &&
+        isSafeStr(data.photoUrl, 0, 500) &&
+        isSafeStr(data.anniversaryDate, 0, 10) &&
+        isSafeStr(data.parentId, 0, 128) &&
+        isSafeStr(data.spouseId, 0, 128) &&
+        isSafeStr(data.relationLabel, 0, 60) &&
+        isSafeStr(data.linkedUid, 0, 128) &&
+        data.isAlive is bool &&
+        isSafeStr(data.boardRole, 0, 60) &&
+        isSafeStr(data.createdBy, 1, 128) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidMemberRequest(data) {
+      return data.keys().hasAll(['id', 'submittedBy', 'submittedByName', 'fullName', 'nickname', 'gender', 'generation', 'branch', 'birthDate', 'deathDate', 'isAlive', 'birthPlace', 'city', 'occupation', 'bio', 'anniversaryDate', 'targetMemberId', 'targetMemberName', 'relationType', 'verificationCodeHash', 'securityAnswer', 'verificationNote', 'status', 'reviewedBy', 'reviewNote', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'submittedBy', 'submittedByName', 'fullName', 'nickname', 'gender', 'generation', 'branch', 'birthDate', 'deathDate', 'isAlive', 'birthPlace', 'city', 'occupation', 'bio', 'anniversaryDate', 'targetMemberId', 'targetMemberName', 'relationType', 'verificationCodeHash', 'securityAnswer', 'verificationNote', 'status', 'reviewedBy', 'reviewNote', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        isSafeStr(data.submittedBy, 1, 128) &&
+        isSafeStr(data.submittedByName, 1, 100) &&
+        isSafeStr(data.fullName, 1, 100) &&
+        isSafeStr(data.nickname, 0, 40) &&
+        data.gender in ['L', 'P'] &&
+        data.generation is number && data.generation >= 1 && data.generation <= 12 &&
+        isSafeStr(data.branch, 0, 80) &&
+        isSafeStr(data.birthDate, 0, 10) &&
+        isSafeStr(data.deathDate, 0, 10) &&
+        data.isAlive is bool &&
+        isSafeStr(data.birthPlace, 0, 80) &&
+        isSafeStr(data.city, 0, 80) &&
+        isSafeStr(data.occupation, 0, 100) &&
+        isSafeStr(data.bio, 0, 400) &&
+        isSafeStr(data.anniversaryDate, 0, 10) &&
+        isSafeStr(data.targetMemberId, 0, 128) &&
+        isSafeStr(data.targetMemberName, 0, 100) &&
+        data.relationType in ['child', 'spouse', 'parent', 'root'] &&
+        isSafeStr(data.verificationCodeHash, 1, 128) &&
+        isSafeStr(data.securityAnswer, 1, 120) &&
+        isSafeStr(data.verificationNote, 0, 300) &&
+        data.status in ['pending', 'approved', 'rejected'] &&
+        isSafeStr(data.reviewedBy, 0, 128) &&
+        isSafeStr(data.reviewNote, 0, 300) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidBoardContact(data) {
+      return data.keys().hasAll(['id', 'memberId', 'name', 'roleTitle', 'division', 'period', 'workPhone', 'workEmail', 'region', 'orderIndex', 'visibility', 'createdBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'memberId', 'name', 'roleTitle', 'division', 'period', 'workPhone', 'workEmail', 'region', 'orderIndex', 'visibility', 'createdBy', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        isSafeStr(data.memberId, 0, 128) &&
+        isSafeStr(data.name, 1, 100) &&
+        isSafeStr(data.roleTitle, 1, 80) &&
+        isSafeStr(data.division, 0, 80) &&
+        isSafeStr(data.period, 0, 40) &&
+        isSafeStr(data.workPhone, 0, 32) &&
+        isSafeStr(data.workEmail, 0, 160) &&
+        isSafeStr(data.region, 0, 80) &&
+        data.orderIndex is number && data.orderIndex >= 0 && data.orderIndex <= 1000 &&
+        data.visibility == 'family' &&
+        isSafeStr(data.createdBy, 1, 128) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPhotoAlbum(data) {
+      return data.keys().hasAll(['id', 'title', 'description', 'coverUrl', 'year', 'visibility', 'createdBy', 'createdByName', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'title', 'description', 'coverUrl', 'year', 'visibility', 'createdBy', 'createdByName', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        isSafeStr(data.title, 1, 100) &&
+        isSafeStr(data.description, 0, 400) &&
+        isSafeStr(data.coverUrl, 0, 500) &&
+        data.year is number && data.year >= 1900 && data.year <= 2100 &&
+        data.visibility == 'family' &&
+        isSafeStr(data.createdBy, 1, 128) &&
+        isSafeStr(data.createdByName, 1, 100) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidGalleryPhoto(data) {
+      return data.keys().hasAll(['id', 'albumId', 'title', 'caption', 'imageUrl', 'takenDate', 'uploaderId', 'uploaderName', 'visibility', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'albumId', 'title', 'caption', 'imageUrl', 'takenDate', 'uploaderId', 'uploaderName', 'visibility', 'createdAt']) &&
+        isValidId(data.id) &&
+        isValidId(data.albumId) &&
+        isSafeStr(data.title, 1, 120) &&
+        isSafeStr(data.caption, 0, 400) &&
+        isSafeStr(data.imageUrl, 1, 500) &&
+        isSafeStr(data.takenDate, 0, 20) &&
+        isSafeStr(data.uploaderId, 1, 128) &&
+        isSafeStr(data.uploaderName, 1, 100) &&
+        data.visibility == 'family' &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidFamilyEvent(data) {
+      return data.keys().hasAll(['id', 'title', 'category', 'date', 'time', 'location', 'description', 'organizerName', 'createdBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'title', 'category', 'date', 'time', 'location', 'description', 'organizerName', 'createdBy', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        isSafeStr(data.title, 1, 120) &&
+        data.category in ['arisan', 'reuni', 'rapat', 'syukuran', 'lainnya'] &&
+        isSafeStr(data.date, 10, 10) &&
+        isSafeStr(data.time, 0, 10) &&
+        isSafeStr(data.location, 0, 180) &&
+        isSafeStr(data.description, 0, 600) &&
+        isSafeStr(data.organizerName, 0, 100) &&
+        isSafeStr(data.createdBy, 1, 128) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidEventRsvp(data) {
+      return data.keys().hasAll(['uid', 'eventId', 'userName', 'status', 'guestCount', 'note', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'eventId', 'userName', 'status', 'guestCount', 'note', 'updatedAt']) &&
+        isValidId(data.uid) &&
+        isValidId(data.eventId) &&
+        isSafeStr(data.userName, 1, 100) &&
+        data.status in ['hadir', 'mungkin', 'tidak'] &&
+        data.guestCount is number && data.guestCount >= 1 && data.guestCount <= 10 &&
+        isSafeStr(data.note, 0, 200) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidChatMessage(data) {
+      return data.keys().hasAll(['id', 'channel', 'ciphertext', 'iv', 'keyHint', 'senderId', 'senderName', 'senderIsAdmin', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'channel', 'ciphertext', 'iv', 'keyHint', 'senderId', 'senderName', 'senderIsAdmin', 'createdAt']) &&
+        isValidId(data.id) &&
+        data.channel in ['umum', 'pengurus', 'acara'] &&
+        isSafeStr(data.ciphertext, 1, 4000) &&
+        isSafeStr(data.iv, 1, 64) &&
+        isSafeStr(data.keyHint, 0, 40) &&
+        isSafeStr(data.senderId, 1, 128) &&
+        isSafeStr(data.senderName, 1, 100) &&
+        data.senderIsAdmin is bool &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidNotification(data) {
+      return data.keys().hasAll(['id', 'title', 'body', 'type', 'targetScope', 'targetUid', 'relatedTab', 'createdBy', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'title', 'body', 'type', 'targetScope', 'targetUid', 'relatedTab', 'createdBy', 'createdAt']) &&
+        isValidId(data.id) &&
+        isSafeStr(data.title, 1, 120) &&
+        isSafeStr(data.body, 1, 300) &&
+        data.type in ['request', 'approved', 'rejected', 'event', 'photo', 'birthday', 'announcement'] &&
+        data.targetScope in ['all', 'admins', 'user'] &&
+        isSafeStr(data.targetUid, 0, 128) &&
+        isSafeStr(data.relatedTab, 0, 40) &&
+        isSafeStr(data.createdBy, 1, 128) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidSecuritySettings(data) {
+      return data.keys().hasAll(['codeHash', 'securityQuestion', 'chatKeyHint', 'familyName', 'originCity', 'updatedBy', 'updatedAt']) &&
+        data.keys().hasOnly(['codeHash', 'securityQuestion', 'chatKeyHint', 'familyName', 'originCity', 'updatedBy', 'updatedAt']) &&
+        isSafeStr(data.codeHash, 1, 128) &&
+        isSafeStr(data.securityQuestion, 1, 200) &&
+        isSafeStr(data.chatKeyHint, 0, 80) &&
+        isSafeStr(data.familyName, 1, 100) &&
+        isSafeStr(data.originCity, 0, 80) &&
+        isSafeStr(data.updatedBy, 1, 128) &&
+        data.updatedAt is timestamp;
+    }
+
+    // 4. Collection Rules
+    match /admins/{uid} {
+      allow get: if isVerified() && isValidId(uid);
+      allow list: if isAdmin();
+      allow create: if isAdmin() && isValidId(uid) && isValidAdminRole(incoming()) && incoming().uid == uid && incoming().appointedBy == request.auth.uid && incoming().createdAt == request.time;
+      allow update: if isAdmin() && isValidId(uid) && isValidAdminRole(incoming()) && incoming().uid == existing().uid && incoming().appointedBy == existing().appointedBy && incoming().createdAt == existing().createdAt && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'displayName']);
+      allow delete: if isAdmin() && isValidId(uid);
+    }
+
+    match /users/{uid} {
+      allow get: if (isOwner(uid) || isAdmin()) && isValidId(uid);
+      allow list: if isAdmin();
+      allow create: if isOwner(uid) && isValidId(uid) && isValidUserProfile(incoming()) && incoming().uid == request.auth.uid && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(uid) && isValidUserProfile(incoming()) && incoming().uid == existing().uid && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time && (
+        (isOwner(uid) && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'nickname', 'photoUrl', 'memberId', 'city', 'occupation', 'bio', 'updatedAt'])) ||
+        (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'nickname', 'photoUrl', 'memberId', 'city', 'occupation', 'bio', 'updatedAt']))
+      );
+      allow delete: if isAdmin() && isValidId(uid);
+
+      match /private/{docId} {
+        allow get: if (isOwner(uid) || isAdmin()) && isValidId(uid) && docId == 'contact';
+        allow list: if false;
+        allow create: if isOwner(uid) && isValidId(uid) && docId == 'contact' && isValidUserPrivateContact(incoming()) && incoming().uid == request.auth.uid && incoming().updatedAt == request.time;
+        allow update: if (isOwner(uid) || isAdmin()) && isValidId(uid) && docId == 'contact' && isValidUserPrivateContact(incoming()) && incoming().uid == existing().uid && incoming().updatedAt == request.time && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'phone', 'whatsapp', 'address', 'emergencyContact', 'updatedAt']);
+        allow delete: if (isOwner(uid) || isAdmin()) && isValidId(uid) && docId == 'contact';
+      }
+    }
+
+    match /familyMembers/{memberId} {
+      allow get: if isVerified() && isValidId(memberId);
+      allow list: if isVerified() && resource.data.gender in ['L', 'P'];
+      allow create: if isAdmin() && isValidId(memberId) && isValidFamilyMember(incoming()) && incoming().id == memberId && incoming().createdBy == request.auth.uid && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(memberId) && isValidFamilyMember(incoming()) && incoming().id == existing().id && incoming().createdBy == existing().createdBy && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time && (
+        (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'nickname', 'gender', 'generation', 'branch', 'birthDate', 'deathDate', 'birthPlace', 'city', 'occupation', 'bio', 'photoUrl', 'anniversaryDate', 'parentId', 'spouseId', 'relationLabel', 'linkedUid', 'isAlive', 'boardRole', 'updatedAt'])) ||
+        (existing().linkedUid == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'nickname', 'birthDate', 'birthPlace', 'city', 'occupation', 'bio', 'photoUrl', 'anniversaryDate', 'updatedAt']))
+      );
+      allow delete: if isAdmin() && isValidId(memberId);
+    }
+
+    match /memberRequests/{requestId} {
+      allow get: if isVerified() && isValidId(requestId) && (isAdmin() || resource.data.submittedBy == request.auth.uid);
+      allow list: if isVerified() && (isAdmin() || resource.data.submittedBy == request.auth.uid);
+      allow create: if isVerified() && isValidId(requestId) && isValidMemberRequest(incoming()) && incoming().id == requestId && incoming().submittedBy == request.auth.uid && incoming().status == 'pending' && incoming().reviewedBy == '' && incoming().reviewNote == '' && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isAdmin() && isValidId(requestId) && isValidMemberRequest(incoming()) && incoming().id == existing().id && incoming().submittedBy == existing().submittedBy && incoming().createdAt == existing().createdAt && incoming().reviewedBy == request.auth.uid && incoming().updatedAt == request.time && existing().status == 'pending' && incoming().status in ['approved', 'rejected'] && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reviewedBy', 'reviewNote', 'updatedAt']);
+      allow delete: if isVerified() && isValidId(requestId) && (isAdmin() || (resource.data.submittedBy == request.auth.uid && resource.data.status == 'pending'));
+    }
+
+    match /boardContacts/{contactId} {
+      allow get: if isVerified() && isValidId(contactId);
+      allow list: if isVerified() && resource.data.visibility == 'family';
+      allow create: if isAdmin() && isValidId(contactId) && isValidBoardContact(incoming()) && incoming().id == contactId && incoming().createdBy == request.auth.uid && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isAdmin() && isValidId(contactId) && isValidBoardContact(incoming()) && incoming().id == existing().id && incoming().createdBy == existing().createdBy && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time && incoming().diff(existing()).affectedKeys().hasOnly(['memberId', 'name', 'roleTitle', 'division', 'period', 'workPhone', 'workEmail', 'region', 'orderIndex', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(contactId);
+    }
+
+    match /albums/{albumId} {
+      allow get: if isVerified() && isValidId(albumId);
+      allow list: if isVerified() && resource.data.visibility == 'family';
+      allow create: if isVerified() && isValidId(albumId) && isValidPhotoAlbum(incoming()) && incoming().id == albumId && incoming().createdBy == request.auth.uid && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(albumId) && isValidPhotoAlbum(incoming()) && incoming().id == existing().id && incoming().createdBy == existing().createdBy && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time && (
+        (isAdmin() || existing().createdBy == request.auth.uid) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'coverUrl', 'year', 'updatedAt'])
+      );
+      allow delete: if isVerified() && isValidId(albumId) && (isAdmin() || resource.data.createdBy == request.auth.uid);
+    }
+
+    match /photos/{photoId} {
+      allow get: if isVerified() && isValidId(photoId);
+      allow list: if isVerified() && resource.data.visibility == 'family';
+      allow create: if isVerified() && isValidId(photoId) && isValidGalleryPhoto(incoming()) && incoming().id == photoId && incoming().uploaderId == request.auth.uid && incoming().createdAt == request.time && exists(/databases/$(database)/documents/albums/$(incoming().albumId));
+      allow update: if isVerified() && isValidId(photoId) && isValidGalleryPhoto(incoming()) && incoming().id == existing().id && incoming().albumId == existing().albumId && incoming().uploaderId == existing().uploaderId && incoming().createdAt == existing().createdAt && (isAdmin() || existing().uploaderId == request.auth.uid) && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'caption', 'takenDate']);
+      allow delete: if isVerified() && isValidId(photoId) && (isAdmin() || resource.data.uploaderId == request.auth.uid);
+    }
+
+    match /events/{eventId} {
+      allow get: if isVerified() && isValidId(eventId);
+      allow list: if isVerified() && resource.data.category in ['arisan', 'reuni', 'rapat', 'syukuran', 'lainnya'];
+      allow create: if isVerified() && isValidId(eventId) && isValidFamilyEvent(incoming()) && incoming().id == eventId && incoming().createdBy == request.auth.uid && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(eventId) && isValidFamilyEvent(incoming()) && incoming().id == existing().id && incoming().createdBy == existing().createdBy && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time && (isAdmin() || existing().createdBy == request.auth.uid) && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'category', 'date', 'time', 'location', 'description', 'organizerName', 'updatedAt']);
+      allow delete: if isVerified() && isValidId(eventId) && (isAdmin() || resource.data.createdBy == request.auth.uid);
+
+      match /rsvps/{uid} {
+        allow get: if isVerified() && isValidId(eventId) && isValidId(uid);
+        allow list: if isVerified() && isValidId(eventId) && resource.data.eventId == eventId;
+        allow create: if isOwner(uid) && isValidId(eventId) && isValidId(uid) && isValidEventRsvp(incoming()) && incoming().uid == request.auth.uid && incoming().eventId == eventId && incoming().updatedAt == request.time && exists(/databases/$(database)/documents/events/$(eventId));
+        allow update: if isOwner(uid) && isValidId(eventId) && isValidId(uid) && isValidEventRsvp(incoming()) && incoming().uid == existing().uid && incoming().eventId == existing().eventId && incoming().updatedAt == request.time && incoming().diff(existing()).affectedKeys().hasOnly(['userName', 'status', 'guestCount', 'note', 'updatedAt']);
+        allow delete: if isVerified() && isValidId(eventId) && isValidId(uid) && (isOwner(uid) || isAdmin());
+      }
+    }
+
+    match /chatMessages/{messageId} {
+      allow get: if isVerified() && isValidId(messageId) && (resource.data.channel != 'pengurus' || isAdmin());
+      allow list: if isVerified() && (resource.data.channel in ['umum', 'acara'] || (resource.data.channel == 'pengurus' && isAdmin()));
+      allow create: if isVerified() && isValidId(messageId) && isValidChatMessage(incoming()) && incoming().id == messageId && incoming().senderId == request.auth.uid && incoming().createdAt == request.time && (incoming().channel != 'pengurus' || isAdmin()) && (incoming().senderIsAdmin == false || isAdmin());
+      allow update: if false;
+      allow delete: if isVerified() && isValidId(messageId) && (isAdmin() || resource.data.senderId == request.auth.uid);
+    }
+
+    match /notifications/{notificationId} {
+      allow get: if isVerified() && isValidId(notificationId) && (
+        resource.data.targetScope == 'all' ||
+        (resource.data.targetScope == 'admins' && isAdmin()) ||
+        (resource.data.targetScope == 'user' && resource.data.targetUid == request.auth.uid)
+      );
+      allow list: if isVerified() && (
+        resource.data.targetScope == 'all' ||
+        (resource.data.targetScope == 'admins' && isAdmin()) ||
+        (resource.data.targetScope == 'user' && resource.data.targetUid == request.auth.uid)
+      );
+      allow create: if isVerified() && isValidId(notificationId) && isValidNotification(incoming()) && incoming().id == notificationId && incoming().createdBy == request.auth.uid && incoming().createdAt == request.time && (
+        isAdmin() ||
+        incoming().targetScope in ['all', 'admins']
+      );
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(notificationId);
+    }
+
+    match /settings/{settingId} {
+      allow get: if isVerified() && isValidId(settingId) && settingId == 'security';
+      allow list: if false;
+      allow create: if isAdmin() && isValidId(settingId) && settingId == 'security' && isValidSecuritySettings(incoming()) && incoming().updatedBy == request.auth.uid && incoming().updatedAt == request.time;
+      allow update: if isAdmin() && isValidId(settingId) && settingId == 'security' && isValidSecuritySettings(incoming()) && incoming().updatedBy == request.auth.uid && incoming().updatedAt == request.time && incoming().diff(existing()).affectedKeys().hasOnly(['codeHash', 'securityQuestion', 'chatKeyHint', 'familyName', 'originCity', 'updatedBy', 'updatedAt']);
+      allow delete: if false;
+    }
+  }
+}
