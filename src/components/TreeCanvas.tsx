@@ -19,6 +19,7 @@ import {
 import type { FamilyMember, RelationType } from '../types';
 import { computeSmartTreeLayout, type TreeMetrics } from '../lib/treeLayout';
 import { FamilyOutlineView } from './FamilyOutlineView';
+import { FamilyTreePedigree } from './FamilyTreePedigree';
 import { SafeImage } from './SafeImage';
 
 interface TreeCanvasProps {
@@ -98,9 +99,10 @@ export const TreeCanvas: React.FC<TreeCanvasProps> = ({
   seeding,
   searchQuery,
 }) => {
-  const [viewMode, setViewMode] = useState<'diagram' | 'outline'>('diagram');
+  const [viewMode, setViewMode] = useState<'pedigree' | 'diagram' | 'outline'>('pedigree');
   const [branchFilter, setBranchFilter] = useState<string>('all');
   const [focusedMemberId, setFocusedMemberId] = useState<string | null>(null);
+  const [pedigreeHistory, setPedigreeHistory] = useState<string[]>([]);
   const [focusScope, setFocusScope] = useState<FocusScope>('lineage');
   const [density, setDensity] = useState<DensityMode>('comfortable');
   const [collapsedIds, setCollapsedIds] = useState<Set<string>>(new Set());
@@ -123,10 +125,56 @@ export const TreeCanvas: React.FC<TreeCanvasProps> = ({
     return members.find((m) => m.id === focusedMemberId) || null;
   }, [focusedMemberId, members]);
 
+  // Pilih anggota pusat default yang seimbang untuk tampilan Pohon Keluarga klasik
+  const pedigreeCenterMember = useMemo<FamilyMember | null>(() => {
+    if (activeFocusMember) return activeFocusMember;
+    if (members.length === 0) return null;
+    const byId = new Map(members.map((m) => [m.id, m]));
+    const childCounts = new Map<string, number>();
+    members.forEach((m) => {
+      if (m.parentId && byId.has(m.parentId)) {
+        childCounts.set(m.parentId, (childCounts.get(m.parentId) || 0) + 1);
+      }
+    });
+    const bestConnected = members.find((m) => {
+      const hasParent = Boolean(m.parentId && byId.has(m.parentId));
+      const hasSpouse = Boolean(m.spouseId && byId.has(m.spouseId));
+      const hasKids =
+        (childCounts.get(m.id) || 0) > 0 ||
+        Boolean(m.spouseId && (childCounts.get(m.spouseId) || 0) > 0);
+      return hasParent && hasSpouse && hasKids;
+    });
+    if (bestConnected) return bestConnected;
+    const withParentAndKids = members.find(
+      (m) => Boolean(m.parentId && byId.has(m.parentId)) && (childCounts.get(m.id) || 0) > 0
+    );
+    return withParentAndKids || members[0];
+  }, [activeFocusMember, members]);
+
   const clearFocus = useCallback(() => {
     setFocusedMemberId(null);
+    setPedigreeHistory([]);
     onClearSelection?.();
   }, [onClearSelection]);
+
+  const handlePedigreeCenter = useCallback(
+    (nextMember: FamilyMember) => {
+      if (pedigreeCenterMember && pedigreeCenterMember.id !== nextMember.id) {
+        setPedigreeHistory((prev) => [...prev.slice(-14), pedigreeCenterMember.id]);
+      }
+      setFocusedMemberId(nextMember.id);
+    },
+    [pedigreeCenterMember]
+  );
+
+  const handlePedigreeBack = useCallback(() => {
+    setPedigreeHistory((prev) => {
+      if (prev.length === 0) return prev;
+      const lastId = prev[prev.length - 1];
+      setFocusedMemberId(lastId);
+      return prev.slice(0, -1);
+    });
+  }, []);
 
   const containerRef = useRef<HTMLDivElement>(null);
   const activePointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
@@ -630,16 +678,30 @@ export const TreeCanvas: React.FC<TreeCanvasProps> = ({
             {familyName}
           </h1>
           <p className="mt-0.5 text-xs text-[#526058] tabular-nums">
-            {activeFocusMember && focusedMembers
+            {viewMode === 'pedigree'
+              ? `${members.length} anggota · ${generationList.length} generasi · Tampilan pohon keluarga`
+              : activeFocusMember && focusedMembers
               ? `Fokus ${focusedMembers.length} dari ${members.length} anggota`
               : `${members.length} anggota · ${generationList.length} generasi`}
-            {!activeFocusMember && ' · Klik anggota untuk fokus silsilahnya'}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {/* Diagram vs Outline View Toggle */}
+          {/* Mode Switch: Pohon (Classic Family Tree App), Semua Bagan, Daftar */}
           <div className="flex items-center gap-1 rounded-lg bg-[#EFECE4] p-1">
+            <button
+              type="button"
+              onClick={() => {
+                setIsExpanded(false);
+                setViewMode('pedigree');
+              }}
+              className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-md px-3 py-1 text-xs font-medium whitespace-nowrap cursor-pointer ${
+                viewMode === 'pedigree' ? 'bg-white text-[#17211C] shadow-xs' : 'text-[#526058] hover:text-[#17211C]'
+              }`}
+            >
+              <Users className="h-3.5 w-3.5" />
+              <span>Pohon</span>
+            </button>
             <button
               type="button"
               onClick={() => setViewMode('diagram')}
@@ -648,7 +710,7 @@ export const TreeCanvas: React.FC<TreeCanvasProps> = ({
               }`}
             >
               <GitFork className="h-3.5 w-3.5" />
-              <span>Bagan</span>
+              <span>Semua Bagan</span>
             </button>
             <button
               type="button"
@@ -661,7 +723,7 @@ export const TreeCanvas: React.FC<TreeCanvasProps> = ({
               }`}
             >
               <ListTree className="h-3.5 w-3.5" />
-              <span>Daftar Pohon</span>
+              <span>Daftar</span>
             </button>
           </div>
 
@@ -676,67 +738,69 @@ export const TreeCanvas: React.FC<TreeCanvasProps> = ({
         </div>
       </div>
 
-      {/* Filter & Density Strip */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-1 rounded-lg bg-[#EFECE4] p-1 overflow-x-auto max-w-full">
-          {branches.map((br) => (
-            <button
-              key={br}
-              type="button"
-              onClick={() => {
-                clearFocus();
-                setBranchFilter(br);
-              }}
-              className={`min-h-[32px] rounded-md px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                !activeFocusMember && branchFilter === br
-                  ? 'bg-white text-[#17211C] shadow-xs'
-                  : 'text-[#526058] hover:text-[#17211C]'
-              }`}
-            >
-              {br === 'all' ? 'Semua Cabang' : br}
-            </button>
-          ))}
-        </div>
-
-        {viewMode === 'diagram' && (
-          <div className="flex flex-wrap items-center gap-1.5">
-            {/* Density selector */}
-            <div className="flex items-center gap-0.5 rounded-lg border border-[#E2DED4] bg-white p-0.5 text-[11px]">
-              {(
-                [
-                  { id: 'comfortable', label: 'Nyaman' },
-                  { id: 'compact', label: 'Ringkas' },
-                  { id: 'dense', label: 'Padat' },
-                ] as const
-              ).map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => setDensity(opt.id)}
-                  className={`min-h-[28px] rounded-md px-2.5 py-1 font-medium cursor-pointer whitespace-nowrap ${
-                    density === opt.id ? 'bg-[#1B4332] text-white' : 'text-[#526058] hover:text-[#17211C]'
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
-
-            {generationList.length >= 3 && (
+      {/* Filter & Density Strip (only shown in full diagram / list modes) */}
+      {viewMode !== 'pedigree' && (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-1 rounded-lg bg-[#EFECE4] p-1 overflow-x-auto max-w-full">
+            {branches.map((br) => (
               <button
+                key={br}
                 type="button"
-                onClick={() => (collapsedIds.size > 0 ? setCollapsedIds(new Set()) : collapseDeepGenerations())}
-                className="min-h-[32px] rounded-lg border border-[#E2DED4] bg-white px-2.5 py-1 text-[11px] font-medium text-[#526058] hover:text-[#17211C] whitespace-nowrap cursor-pointer"
+                onClick={() => {
+                  clearFocus();
+                  setBranchFilter(br);
+                }}
+                className={`min-h-[32px] rounded-md px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  !activeFocusMember && branchFilter === br
+                    ? 'bg-white text-[#17211C] shadow-xs'
+                    : 'text-[#526058] hover:text-[#17211C]'
+                }`}
               >
-                {collapsedIds.size > 0 ? 'Buka Semua' : 'Tutup Cucu+'}
+                {br === 'all' ? 'Semua Cabang' : br}
               </button>
-            )}
+            ))}
           </div>
-        )}
-      </div>
 
-      {/* Focus Lineage Banner (muncul saat satu anggota diklik) */}
-      {activeFocusMember && focusedMembers && (
+          {viewMode === 'diagram' && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {/* Density selector */}
+              <div className="flex items-center gap-0.5 rounded-lg border border-[#E2DED4] bg-white p-0.5 text-[11px]">
+                {(
+                  [
+                    { id: 'comfortable', label: 'Nyaman' },
+                    { id: 'compact', label: 'Ringkas' },
+                    { id: 'dense', label: 'Padat' },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setDensity(opt.id)}
+                    className={`min-h-[28px] rounded-md px-2.5 py-1 font-medium cursor-pointer whitespace-nowrap ${
+                      density === opt.id ? 'bg-[#1B4332] text-white' : 'text-[#526058] hover:text-[#17211C]'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+
+              {generationList.length >= 3 && (
+                <button
+                  type="button"
+                  onClick={() => (collapsedIds.size > 0 ? setCollapsedIds(new Set()) : collapseDeepGenerations())}
+                  className="min-h-[32px] rounded-lg border border-[#E2DED4] bg-white px-2.5 py-1 text-[11px] font-medium text-[#526058] hover:text-[#17211C] whitespace-nowrap cursor-pointer"
+                >
+                  {collapsedIds.size > 0 ? 'Buka Semua' : 'Tutup Cucu+'}
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Focus Lineage Banner (muncul saat satu anggota diklik pada mode Bagan / Daftar) */}
+      {viewMode !== 'pedigree' && activeFocusMember && focusedMembers && (
         <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-[#1B4332]/25 bg-[#E7EFEA]/80 px-3.5 py-2.5">
           <div className="min-w-0">
             <p className="truncate text-xs sm:text-sm font-semibold text-[#17211C]">
@@ -797,8 +861,19 @@ export const TreeCanvas: React.FC<TreeCanvasProps> = ({
         </div>
       )}
 
-      {/* Outline View (Ideal for entering & browsing very large families cleanly!) */}
-      {viewMode === 'outline' ? (
+      {/* Classic Family Tree App View (Hourglass Pedigree) */}
+      {viewMode === 'pedigree' && pedigreeCenterMember ? (
+        <FamilyTreePedigree
+          members={members}
+          centerMember={pedigreeCenterMember}
+          onCenterMember={handlePedigreeCenter}
+          onOpenProfile={onSelectMember}
+          onQuickAdd={(target, rel) => onOpenRequestModal(target, rel)}
+          searchQuery={searchQuery}
+          historyCount={pedigreeHistory.length}
+          onGoBack={handlePedigreeBack}
+        />
+      ) : viewMode === 'outline' ? (
         <FamilyOutlineView
           members={focusedMembers ?? members}
           searchQuery={searchQuery}
