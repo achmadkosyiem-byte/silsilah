@@ -1,7 +1,8 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Check,
   Database,
+  Download,
   Eye,
   KeyRound,
   Link2,
@@ -10,6 +11,7 @@ import {
   Plus,
   ShieldCheck,
   Trash2,
+  Upload,
   UserCheck,
   UserPlus,
   X,
@@ -22,6 +24,7 @@ import type {
   SecuritySettings,
   UserProfile,
 } from '../types';
+import { exportAllFamilyDataJSON, importFamilyDataJSON } from '../lib/localStore';
 import { DEMO_CHAT_PASSPHRASE, DEMO_VERIFICATION_CODE } from '../lib/seedData';
 import { cleanWhatsappNumber, clip, FIELD_LIMITS } from '../lib/validation';
 import { GitHubUpdatePanel } from './GitHubUpdatePanel';
@@ -106,6 +109,10 @@ export const BoardAdminView: React.FC<BoardAdminViewProps> = ({
   const [quickLinkMemberId, setQuickLinkMemberId] = useState('');
   const [quickLinkUid, setQuickLinkUid] = useState('');
   const [accessFeedback, setAccessFeedback] = useState<string | null>(null);
+  const [backupMessage, setBackupMessage] = useState<string | null>(null);
+  const [backupError, setBackupError] = useState<string | null>(null);
+  const [importMode, setImportMode] = useState<'merge' | 'replace'>('merge');
+  const importInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (securitySettings) {
@@ -177,6 +184,44 @@ export const BoardAdminView: React.FC<BoardAdminViewProps> = ({
     setSecSaved(true);
   };
 
+  const handleExportJson = () => {
+    setBackupError(null);
+    setBackupMessage(null);
+    try {
+      const { json, filename } = exportAllFamilyDataJSON();
+      const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      setBackupMessage(`File cadangan berhasil diunduh: ${filename}`);
+    } catch (err) {
+      setBackupError(err instanceof Error ? err.message : 'Gagal mengekspor cadangan data.');
+    }
+  };
+
+  const handleImportJson = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setBackupError(null);
+    setBackupMessage(null);
+    try {
+      const text = await file.text();
+      const counts = importFamilyDataJSON(text, importMode);
+      setBackupMessage(
+        `Berhasil memuat data: ${counts.members} anggota, ${counts.albums} album, ${counts.photos} foto, ${counts.events} acara.`
+      );
+    } catch (err) {
+      setBackupError(err instanceof Error ? err.message : 'Gagal mengimpor file JSON.');
+    } finally {
+      e.target.value = '';
+    }
+  };
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-4">
@@ -217,7 +262,7 @@ export const BoardAdminView: React.FC<BoardAdminViewProps> = ({
                   subTab === 'security' ? 'bg-white text-[#17211C] shadow-xs' : 'text-[#526058]'
                 }`}
               >
-                Keamanan
+                Keamanan &amp; Cadangan
               </button>
               <button
                 type="button"
@@ -475,8 +520,7 @@ export const BoardAdminView: React.FC<BoardAdminViewProps> = ({
                   <span>Akses &amp; Reset Login Anggota</span>
                 </h2>
                 <p className="mt-1 text-xs text-[#526058] max-w-2xl leading-relaxed">
-                  Jika anggota lupa akun login atau berganti email Google, pengurus dapat melihat email tertaut, melepaskan tautan akun lama (reset login), lalu menautkan profil silsilah ke akun Google baru. Untuk pemulihan kata sandi Google itu sendiri, arahkan anggota ke{' '}
-                  <span className="font-mono text-[#17211C]">accounts.google.com/signin/recovery</span>.
+                  Pengurus dapat melihat email tertaut, melepaskan tautan akun lama (reset login), lalu menautkan profil silsilah ke akun lokal lain yang terdaftar di perangkat ini.
                 </p>
               </div>
               <button
@@ -497,7 +541,7 @@ export const BoardAdminView: React.FC<BoardAdminViewProps> = ({
 
             {linkedMembers.length === 0 ? (
               <p className="rounded-xl border border-[#EFECE4] bg-[#FBFAF7] p-5 text-xs text-[#526058] text-center">
-                Belum ada anggota silsilah yang ditautkan ke akun login Google.
+                Belum ada anggota silsilah yang ditautkan ke akun lokal.
               </p>
             ) : (
               <div className="divide-y divide-[#EFECE4] rounded-xl border border-[#E2DED4]">
@@ -541,7 +585,7 @@ export const BoardAdminView: React.FC<BoardAdminViewProps> = ({
                               try {
                                 await onResetMemberLogin(m, Boolean(revokeAdminFlags[m.id]));
                                 setAccessFeedback(
-                                  `Login untuk ${m.fullName} telah direset. Profil silsilah siap ditautkan ulang ke akun Google baru.`
+                                  `Login untuk ${m.fullName} telah direset. Profil silsilah siap ditautkan ulang ke akun lain.`
                                 );
                               } finally {
                                 setResettingId(null);
@@ -580,7 +624,7 @@ export const BoardAdminView: React.FC<BoardAdminViewProps> = ({
                           }
                           className="flex-1 min-h-[40px] rounded-lg border border-[#E2DED4] bg-white px-3 py-2 text-xs"
                         >
-                          <option value="">Pilih akun Google baru untuk menautkan ulang...</option>
+                          <option value="">Pilih akun baru untuk menautkan ulang...</option>
                           {users
                             .filter((u) => u.uid !== m.linkedUid)
                             .map((u) => (
@@ -619,7 +663,7 @@ export const BoardAdminView: React.FC<BoardAdminViewProps> = ({
             {unlinkedMembers.length > 0 && users.length > 0 && (
               <div className="rounded-xl bg-[#FBFAF7] border border-[#E2DED4] p-4 space-y-2.5">
                 <p className="text-xs font-semibold text-[#17211C]">
-                  Tautkan Anggota Belum Terhubung ke Akun Google
+                  Tautkan Anggota Belum Terhubung ke Akun Lokal
                 </p>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                   <select
@@ -639,7 +683,7 @@ export const BoardAdminView: React.FC<BoardAdminViewProps> = ({
                     onChange={(e) => setQuickLinkUid(e.target.value)}
                     className="min-h-[40px] rounded-lg border border-[#E2DED4] bg-white px-3 py-2 text-xs"
                   >
-                    <option value="">Pilih akun login Google...</option>
+                    <option value="">Pilih akun lokal...</option>
                     {users.map((u) => (
                       <option key={u.uid} value={u.uid}>
                         {u.displayName}
@@ -658,7 +702,7 @@ export const BoardAdminView: React.FC<BoardAdminViewProps> = ({
                         setQuickLinkMemberId('');
                         setQuickLinkUid('');
                         if (target) {
-                          setAccessFeedback(`Profil ${target.fullName} berhasil ditautkan ke akun Google.`);
+                          setAccessFeedback(`Profil ${target.fullName} berhasil ditautkan ke akun.`);
                         }
                       } finally {
                         setRelinkingId(null);
@@ -670,6 +714,67 @@ export const BoardAdminView: React.FC<BoardAdminViewProps> = ({
                   </button>
                 </div>
               </div>
+            )}
+          </div>
+
+          {/* Cadangan & Pindah Perangkat (Ekspor / Impor JSON) */}
+          <div className="rounded-2xl border border-[#E2DED4] bg-white p-6 space-y-4">
+            <div>
+              <h2 className="font-display text-xl font-semibold text-[#17211C] flex items-center gap-2">
+                <Database className="h-5 w-5 text-[#1B4332]" />
+                <span>Cadangan &amp; Pindah Perangkat (JSON)</span>
+              </h2>
+              <p className="mt-1 text-xs text-[#526058] max-w-2xl leading-relaxed">
+                Karena aplikasi berjalan tanpa Firebase, seluruh data disimpan di browser perangkat ini. Unduh file cadangan <strong>.json</strong> secara berkala untuk menyimpan arsip atau memindahkan pohon silsilah, foto, dan acara ke perangkat lain.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                onClick={handleExportJson}
+                className="inline-flex min-h-[42px] items-center gap-2 rounded-lg bg-[#1B4332] px-4 py-2 text-xs font-medium text-white hover:bg-[#143326] cursor-pointer"
+              >
+                <Download className="h-4 w-4" />
+                <span>Ekspor Data (.json)</span>
+              </button>
+
+              <select
+                value={importMode}
+                onChange={(e) => setImportMode(e.target.value as 'merge' | 'replace')}
+                className="min-h-[42px] rounded-lg border border-[#E2DED4] bg-[#FBFAF7] px-3 py-2 text-xs text-[#17211C]"
+                aria-label="Mode impor data"
+              >
+                <option value="merge">Gabungkan dengan data saat ini</option>
+                <option value="replace">Ganti seluruh data saat ini</option>
+              </select>
+
+              <input
+                ref={importInputRef}
+                type="file"
+                accept="application/json,.json"
+                onChange={handleImportJson}
+                className="sr-only"
+              />
+              <button
+                type="button"
+                onClick={() => importInputRef.current?.click()}
+                className="inline-flex min-h-[42px] items-center gap-2 rounded-lg border border-[#1B4332] bg-white px-4 py-2 text-xs font-medium text-[#1B4332] hover:bg-[#E7EFEA] cursor-pointer"
+              >
+                <Upload className="h-4 w-4" />
+                <span>Impor File Cadangan (.json)</span>
+              </button>
+            </div>
+
+            {backupMessage && (
+              <p className="rounded-lg border border-[#1B4332]/20 bg-[#E7EFEA]/60 px-3 py-2 text-xs font-medium text-[#1B4332]">
+                {backupMessage}
+              </p>
+            )}
+            {backupError && (
+              <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700">
+                {backupError}
+              </p>
             )}
           </div>
 

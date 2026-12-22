@@ -1,20 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
-import {
-  collection,
-  deleteDoc,
-  doc,
-  limit,
-  onSnapshot,
-  query,
-  serverTimestamp,
-  setDoc,
-  where,
-} from 'firebase/firestore';
 import { KeyRound, Lock, LockOpen, Send, ShieldCheck, Trash2 } from 'lucide-react';
 import type { ChatChannel, ChatMessage, SecuritySettings } from '../types';
 import { decryptMessage, encryptMessage } from '../lib/crypto';
 import { getRelativeTimeID } from '../lib/dates';
-import { db, handleFirestoreError, OperationType } from '../lib/firebase';
+import { createTimestamp, mutateLocalDb, subscribeLocalDb } from '../lib/localStore';
 import { clip, FIELD_LIMITS, sanitizeId } from '../lib/validation';
 
 interface ChatViewProps {
@@ -65,32 +54,21 @@ export const ChatView: React.FC<ChatViewProps> = ({
     }
   }, [prefillMessage, onClearPrefill]);
 
-  // Real-time Firestore listener scoped by channel
+  // Real-time local storage listener scoped by channel
   useEffect(() => {
     if (channel === 'pengurus' && !isAdmin) {
       setChannel('umum');
       return;
     }
-    const q = query(
-      collection(db, 'chatMessages'),
-      where('channel', '==', channel),
-      limit(60)
-    );
-    const unsub = onSnapshot(
-      q,
-      (snap) => {
-        const list = snap.docs.map((d) => d.data() as ChatMessage);
-        list.sort((a, b) => {
-          const ta = a.createdAt?.toMillis?.() ?? Date.now();
-          const tb = b.createdAt?.toMillis?.() ?? Date.now();
-          return ta - tb;
-        });
-        setMessages(list);
-      },
-      (err) => {
-        handleFirestoreError(err, OperationType.LIST, 'chatMessages');
-      }
-    );
+    const unsub = subscribeLocalDb((snap) => {
+      const list = Object.values(snap.chatMessages).filter((m) => m.channel === channel);
+      list.sort((a, b) => {
+        const ta = a.createdAt?.toMillis?.() ?? Date.now();
+        const tb = b.createdAt?.toMillis?.() ?? Date.now();
+        return ta - tb;
+      });
+      setMessages(list);
+    });
     return unsub;
   }, [channel, isAdmin]);
 
@@ -153,31 +131,31 @@ export const ChatView: React.FC<ChatViewProps> = ({
     const id = sanitizeId('msg');
     try {
       const { ciphertext, iv, keyHint } = await encryptMessage(draft.trim(), passphrase);
-      await setDoc(doc(db, 'chatMessages', id), {
-        id,
-        channel,
-        ciphertext: ciphertext.slice(0, 4000),
-        iv: iv.slice(0, 64),
-        keyHint: keyHint.slice(0, 40),
-        senderId: currentUid,
-        senderName: clip(currentUserName || 'Anggota', FIELD_LIMITS.displayName),
-        senderIsAdmin: isAdmin,
-        createdAt: serverTimestamp(),
+      mutateLocalDb((draftDb) => {
+        draftDb.chatMessages[id] = {
+          id,
+          channel,
+          ciphertext: ciphertext.slice(0, 4000),
+          iv: iv.slice(0, 64),
+          keyHint: keyHint.slice(0, 40),
+          senderId: currentUid,
+          senderName: clip(currentUserName || 'Anggota', FIELD_LIMITS.displayName),
+          senderIsAdmin: isAdmin,
+          createdAt: createTimestamp(),
+        };
       });
       setDraft('');
     } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, `chatMessages/${id}`);
+      setError(err instanceof Error ? err.message : 'Gagal mengirim pesan terenkripsi.');
     } finally {
       setSending(false);
     }
   };
 
   const handleDelete = async (id: string) => {
-    try {
-      await deleteDoc(doc(db, 'chatMessages', id));
-    } catch (err) {
-      handleFirestoreError(err, OperationType.DELETE, `chatMessages/${id}`);
-    }
+    mutateLocalDb((draftDb) => {
+      delete draftDb.chatMessages[id];
+    });
   };
 
   const availableChannels: ChatChannel[] = isAdmin ? ['umum', 'acara', 'pengurus'] : ['umum', 'acara'];

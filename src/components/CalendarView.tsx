@@ -1,15 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  collection,
-  doc,
-  getDocs,
-  limit,
-  query,
-  serverTimestamp,
-  setDoc,
-  where,
-} from 'firebase/firestore';
-import {
   Cake,
   CalendarPlus,
   ChevronLeft,
@@ -29,7 +19,7 @@ import {
   formatMonthYearID,
   getTodayISO,
 } from '../lib/dates';
-import { db, handleFirestoreError, OperationType } from '../lib/firebase';
+import { createTimestamp, mutateLocalDb, subscribeLocalDb } from '../lib/localStore';
 import { clip, FIELD_LIMITS } from '../lib/validation';
 
 interface CalendarViewProps {
@@ -142,60 +132,45 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
 
   useEffect(() => {
     if (!selectedEvent) return;
-    let active = true;
-    const loadRsvps = async () => {
-      setLoadingRsvp(true);
-      const path = `events/${selectedEvent.id}/rsvps`;
-      try {
-        const q = query(collection(db, path), where('eventId', '==', selectedEvent.id), limit(50));
-        const snap = await getDocs(q);
-        if (!active) return;
-        const list = snap.docs.map((d) => d.data() as EventRsvp);
-        setRsvps(list);
-        const mine = list.find((r) => r.uid === currentUid);
-        if (mine) {
-          setRsvpStatus(mine.status);
-          setGuestCount(mine.guestCount);
-          setRsvpNote(mine.note);
-        } else {
-          setRsvpStatus('hadir');
-          setGuestCount(1);
-          setRsvpNote('');
-        }
-      } catch (err) {
-        handleFirestoreError(err, OperationType.LIST, path);
-      } finally {
-        if (active) setLoadingRsvp(false);
+    setLoadingRsvp(true);
+    const unsub = subscribeLocalDb((snap) => {
+      const list = Object.values(snap.eventRsvps).filter(
+        (r) => r.eventId === selectedEvent.id
+      );
+      setRsvps(list);
+      const mine = list.find((r) => r.uid === currentUid);
+      if (mine) {
+        setRsvpStatus(mine.status);
+        setGuestCount(mine.guestCount);
+        setRsvpNote(mine.note);
+      } else {
+        setRsvpStatus('hadir');
+        setGuestCount(1);
+        setRsvpNote('');
       }
-    };
-    loadRsvps();
-    return () => {
-      active = false;
-    };
+      setLoadingRsvp(false);
+    });
+    return unsub;
   }, [selectedEvent, currentUid]);
 
   const handleSaveRsvp = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedEvent) return;
     setSavingRsvp(true);
-    const path = `events/${selectedEvent.id}/rsvps/${currentUid}`;
     try {
-      const payload = {
+      const key = `${selectedEvent.id}__${currentUid}`;
+      const payload: EventRsvp = {
         uid: currentUid,
         eventId: selectedEvent.id,
         userName: clip(currentUserName || 'Anggota', FIELD_LIMITS.displayName),
         status: rsvpStatus,
         guestCount: Math.min(10, Math.max(1, Number(guestCount) || 1)),
         note: clip(rsvpNote, FIELD_LIMITS.rsvpNote),
-        updatedAt: serverTimestamp(),
+        updatedAt: createTimestamp(),
       };
-      await setDoc(doc(db, 'events', selectedEvent.id, 'rsvps', currentUid), payload);
-      setRsvps((prev) => {
-        const filtered = prev.filter((r) => r.uid !== currentUid);
-        return [...filtered, { ...payload, updatedAt: undefined }];
+      mutateLocalDb((draft) => {
+        draft.eventRsvps[key] = payload;
       });
-    } catch (err) {
-      handleFirestoreError(err, OperationType.WRITE, path);
     } finally {
       setSavingRsvp(false);
     }

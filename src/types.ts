@@ -1,4 +1,9 @@
-import type { Timestamp } from 'firebase/firestore';
+export interface AppTimestamp {
+  seconds: number;
+  nanoseconds: number;
+  toDate: () => Date;
+  toMillis: () => number;
+}
 
 export type TabKey = 'tree' | 'members' | 'gallery' | 'calendar' | 'chat' | 'board';
 
@@ -12,12 +17,19 @@ export type ChatChannel = 'umum' | 'acara' | 'pengurus';
 export type NotificationType = 'request' | 'approved' | 'rejected' | 'event' | 'photo' | 'birthday' | 'announcement';
 export type NotificationScope = 'all' | 'admins' | 'user';
 
+export interface LocalAuthUser {
+  uid: string;
+  email: string;
+  displayName: string;
+  photoURL?: string;
+}
+
 export interface AdminRole {
   uid: string;
   role: BoardRoleCode;
   displayName: string;
   appointedBy: string;
-  createdAt?: Timestamp;
+  createdAt?: AppTimestamp;
 }
 
 export interface UserProfile {
@@ -29,8 +41,8 @@ export interface UserProfile {
   city: string;
   occupation: string;
   bio: string;
-  createdAt?: Timestamp;
-  updatedAt?: Timestamp;
+  createdAt?: AppTimestamp;
+  updatedAt?: AppTimestamp;
 }
 
 export interface UserPrivateContact {
@@ -40,7 +52,7 @@ export interface UserPrivateContact {
   whatsapp: string;
   address: string;
   emergencyContact: string;
-  updatedAt?: Timestamp;
+  updatedAt?: AppTimestamp;
 }
 
 export interface FamilyMember {
@@ -65,8 +77,8 @@ export interface FamilyMember {
   isAlive: boolean;
   boardRole: string;
   createdBy: string;
-  createdAt?: Timestamp;
-  updatedAt?: Timestamp;
+  createdAt?: AppTimestamp;
+  updatedAt?: AppTimestamp;
 }
 
 export interface MemberRequest {
@@ -95,8 +107,8 @@ export interface MemberRequest {
   status: RequestStatus;
   reviewedBy: string;
   reviewNote: string;
-  createdAt?: Timestamp;
-  updatedAt?: Timestamp;
+  createdAt?: AppTimestamp;
+  updatedAt?: AppTimestamp;
 }
 
 export interface BoardContact {
@@ -112,8 +124,8 @@ export interface BoardContact {
   orderIndex: number;
   visibility: 'family';
   createdBy: string;
-  createdAt?: Timestamp;
-  updatedAt?: Timestamp;
+  createdAt?: AppTimestamp;
+  updatedAt?: AppTimestamp;
 }
 
 export interface PhotoAlbum {
@@ -125,8 +137,8 @@ export interface PhotoAlbum {
   visibility: 'family';
   createdBy: string;
   createdByName: string;
-  createdAt?: Timestamp;
-  updatedAt?: Timestamp;
+  createdAt?: AppTimestamp;
+  updatedAt?: AppTimestamp;
 }
 
 export interface GalleryPhoto {
@@ -139,7 +151,7 @@ export interface GalleryPhoto {
   uploaderId: string;
   uploaderName: string;
   visibility: 'family';
-  createdAt?: Timestamp;
+  createdAt?: AppTimestamp;
 }
 
 export interface FamilyEvent {
@@ -152,8 +164,8 @@ export interface FamilyEvent {
   description: string;
   organizerName: string;
   createdBy: string;
-  createdAt?: Timestamp;
-  updatedAt?: Timestamp;
+  createdAt?: AppTimestamp;
+  updatedAt?: AppTimestamp;
 }
 
 export interface EventRsvp {
@@ -163,7 +175,7 @@ export interface EventRsvp {
   status: RsvpStatus;
   guestCount: number;
   note: string;
-  updatedAt?: Timestamp;
+  updatedAt?: AppTimestamp;
 }
 
 export interface ChatMessage {
@@ -175,7 +187,7 @@ export interface ChatMessage {
   senderId: string;
   senderName: string;
   senderIsAdmin: boolean;
-  createdAt?: Timestamp;
+  createdAt?: AppTimestamp;
 }
 
 export interface FamilyNotification {
@@ -187,7 +199,7 @@ export interface FamilyNotification {
   targetUid: string;
   relatedTab: string;
   createdBy: string;
-  createdAt?: Timestamp;
+  createdAt?: AppTimestamp;
 }
 
 export interface SecuritySettings {
@@ -197,7 +209,7 @@ export interface SecuritySettings {
   familyName: string;
   originCity: string;
   updatedBy: string;
-  updatedAt?: Timestamp;
+  updatedAt?: AppTimestamp;
 }
 
 export interface UpcomingReminder {

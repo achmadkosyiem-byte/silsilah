@@ -1,7 +1,7 @@
-import { doc, serverTimestamp, writeBatch } from 'firebase/firestore';
 import { sha256Hex } from './crypto';
 import { formatOffsetISO } from './dates';
-import { db, handleFirestoreError, OperationType } from './firebase';
+import { createTimestamp, mutateLocalDb } from './localStore';
+import type { EventCategory, Gender } from '../types';
 
 export const DEMO_VERIFICATION_CODE = '194508';
 export const DEMO_CHAT_PASSPHRASE = 'joglo1945';
@@ -16,7 +16,7 @@ export const ASSETS = {
 
 export async function seedFamilyDemoData(adminUid: string, adminName: string): Promise<void> {
   const codeHash = await sha256Hex(DEMO_VERIFICATION_CODE);
-  const now = serverTimestamp();
+  const now = createTimestamp();
 
   const tomorrow = formatOffsetISO(1);
   const nextWeek = formatOffsetISO(7);
@@ -35,18 +35,7 @@ export async function seedFamilyDemoData(adminUid: string, adminName: string): P
     return `2018-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   })();
 
-  const batch = writeBatch(db);
-
-  // 1. Security settings
-  batch.set(doc(db, 'settings', 'security'), {
-    codeHash,
-    securityQuestion: 'Di kota mana rumah joglo leluhur keluarga besar berada?',
-    chatKeyHint: 'joglo + tahun kemerdekaan (contoh dapat diubah pengurus)',
-    familyName: 'Keluarga Besar Wiryosudarmo',
-    originCity: 'Yogyakarta',
-    updatedBy: adminUid,
-    updatedAt: now,
-  });
+  // 1. Security settings prepared below
 
   // 2. Family members (3 generations, 10 members)
   const members = [
@@ -316,14 +305,7 @@ export async function seedFamilyDemoData(adminUid: string, adminName: string): P
     },
   ];
 
-  for (const m of members) {
-    batch.set(doc(db, 'familyMembers', m.id), {
-      ...m,
-      createdBy: adminUid,
-      createdAt: now,
-      updatedAt: now,
-    });
-  }
+  // members saved in mutateLocalDb below
 
   // 3. Board contacts (3 key official officers)
   const board = [
@@ -365,15 +347,7 @@ export async function seedFamilyDemoData(adminUid: string, adminName: string): P
     },
   ];
 
-  for (const b of board) {
-    batch.set(doc(db, 'boardContacts', b.id), {
-      ...b,
-      visibility: 'family',
-      createdBy: adminUid,
-      createdAt: now,
-      updatedAt: now,
-    });
-  }
+  // board contacts saved in mutateLocalDb below
 
   // 4. Shared albums + initial heritage photos
   const albums = [
@@ -400,16 +374,7 @@ export async function seedFamilyDemoData(adminUid: string, adminName: string): P
     },
   ];
 
-  for (const a of albums) {
-    batch.set(doc(db, 'albums', a.id), {
-      ...a,
-      visibility: 'family',
-      createdBy: adminUid,
-      createdByName: adminName,
-      createdAt: now,
-      updatedAt: now,
-    });
-  }
+  // albums saved in mutateLocalDb below
 
   const photos = [
     {
@@ -438,15 +403,7 @@ export async function seedFamilyDemoData(adminUid: string, adminName: string): P
     },
   ];
 
-  for (const p of photos) {
-    batch.set(doc(db, 'photos', p.id), {
-      ...p,
-      visibility: 'family',
-      uploaderId: adminUid,
-      uploaderName: adminName,
-      createdAt: now,
-    });
-  }
+  // photos saved in mutateLocalDb below
 
   // 5. Integrated family calendar events
   const events = [
@@ -482,31 +439,78 @@ export async function seedFamilyDemoData(adminUid: string, adminName: string): P
     },
   ];
 
-  for (const ev of events) {
-    batch.set(doc(db, 'events', ev.id), {
-      ...ev,
+  mutateLocalDb((draft) => {
+    draft.settings.security = {
+      codeHash,
+      securityQuestion: 'Di kota mana rumah joglo leluhur keluarga besar berada?',
+      chatKeyHint: 'joglo + tahun kemerdekaan (contoh dapat diubah pengurus)',
+      familyName: 'Keluarga Besar Wiryosudarmo',
+      originCity: 'Yogyakarta',
+      updatedBy: adminUid,
+      updatedAt: now,
+    };
+
+    for (const m of members) {
+      draft.familyMembers[m.id] = {
+        ...m,
+        gender: m.gender as Gender,
+        createdBy: adminUid,
+        createdAt: now,
+        updatedAt: now,
+      };
+    }
+
+    for (const b of board) {
+      draft.boardContacts[b.id] = {
+        ...b,
+        visibility: 'family',
+        createdBy: adminUid,
+        createdAt: now,
+        updatedAt: now,
+      };
+    }
+
+    for (const a of albums) {
+      draft.albums[a.id] = {
+        ...a,
+        visibility: 'family',
+        createdBy: adminUid,
+        createdByName: adminName,
+        createdAt: now,
+        updatedAt: now,
+      };
+    }
+
+    for (const p of photos) {
+      draft.photos[p.id] = {
+        ...p,
+        visibility: 'family',
+        uploaderId: adminUid,
+        uploaderName: adminName,
+        createdAt: now,
+      };
+    }
+
+    for (const ev of events) {
+      draft.events[ev.id] = {
+        ...ev,
+        category: ev.category as EventCategory,
+        createdBy: adminUid,
+        createdAt: now,
+        updatedAt: now,
+      };
+    }
+
+    draft.notifications['notif_welcome'] = {
+      id: 'notif_welcome',
+      title: 'Arsip Silsilah Keluarga Telah Siap',
+      body: `Data awal Keluarga Besar Wiryosudarmo sudah dimuat. Jadwal rapat terdekat pada ${inFourDays}.`,
+      type: 'announcement',
+      targetScope: 'all',
+      targetUid: '',
+      relatedTab: 'tree',
       createdBy: adminUid,
       createdAt: now,
-      updatedAt: now,
-    });
-  }
-
-  // 6. Welcome real-time notification
-  batch.set(doc(db, 'notifications', 'notif_welcome'), {
-    id: 'notif_welcome',
-    title: 'Arsip Silsilah Keluarga Telah Siap',
-    body: `Data awal Keluarga Besar Wiryosudarmo sudah dimuat. Jadwal rapat terdekat pada ${inFourDays}.`,
-    type: 'announcement',
-    targetScope: 'all',
-    targetUid: '',
-    relatedTab: 'tree',
-    createdBy: adminUid,
-    createdAt: now,
+    };
   });
-
-  try {
-    await batch.commit();
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, 'seedDemoData');
-  }
 }

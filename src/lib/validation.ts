@@ -1,4 +1,4 @@
-// Validation constants synced verbatim with firebase-blueprint.json & firestore.rules
+// Validation constants for local Sanak storage & forms
 export const FIELD_LIMITS = {
   id: 128,
   displayName: 100,
@@ -56,6 +56,7 @@ export function isValidUrlOrLocalPath(url: string): boolean {
   const trimmed = url.trim();
   if (!trimmed) return true;
   if (trimmed.startsWith('/')) return true;
+  if (/^data:image\/(jpeg|jpg|png|webp|gif);base64,/i.test(trimmed)) return true;
   try {
     const parsed = new URL(trimmed);
     return parsed.protocol === 'https:' || parsed.protocol === 'http:';

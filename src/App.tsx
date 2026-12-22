@@ -1,19 +1,4 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
-import {
-  collection,
-  deleteDoc,
-  doc,
-  getDoc,
-  limit,
-  onSnapshot,
-  query,
-  serverTimestamp,
-  setDoc,
-  updateDoc,
-  where,
-  writeBatch,
-} from 'firebase/firestore';
 import {
   Bell,
   CalendarDays,
@@ -34,6 +19,7 @@ import type {
   FamilyNotification,
   GalleryPhoto,
   Gender,
+  LocalAuthUser,
   MemberRequest,
   PhotoAlbum,
   RelationType,
@@ -44,14 +30,16 @@ import type {
 } from './types';
 import { sha256Hex } from './lib/crypto';
 import {
-  auth,
-  BOOTSTRAP_ADMIN_EMAIL,
-  db,
-  googleProvider,
-  handleFirestoreError,
-  OperationType,
-  testConnection,
-} from './lib/firebase';
+  createTimestamp,
+  isLocalAdmin,
+  loginLocalAccount,
+  logoutLocalAccount,
+  mutateLocalDb,
+  readLocalDb,
+  registerLocalAccount,
+  subscribeLocalAuth,
+  subscribeLocalDb,
+} from './lib/localStore';
 import { seedFamilyDemoData } from './lib/seedData';
 import { clip, FIELD_LIMITS, sanitizeId } from './lib/validation';
 import { AuthGate } from './components/AuthGate';
@@ -71,7 +59,7 @@ const NOTIF_READ_KEY = 'sanak_last_read_notif_ms';
 
 export default function App() {
   const [authReady, setAuthReady] = useState(false);
-  const [user, setUser] = useState<User | null>(null);
+  const [user, setUser] = useState<LocalAuthUser | null>(null);
   const [authLoading, setAuthLoading] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
@@ -94,7 +82,7 @@ export default function App() {
     }
   });
 
-  // Live Firestore states
+  // Live local storage states
   const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
   const [privateContact, setPrivateContact] = useState<UserPrivateContact | null>(null);
   const [members, setMembers] = useState<FamilyMember[]>([]);
@@ -111,44 +99,12 @@ export default function App() {
 
   const seenNotifIdsRef = useRef<Set<string>>(new Set());
 
-  // 1. Test connection + Auth subscription
+  // 1. Local Auth subscription
   useEffect(() => {
-    testConnection();
-    const unsub = onAuthStateChanged(auth, async (u) => {
+    const unsub = subscribeLocalAuth((u) => {
       setUser(u);
-      if (u && u.emailVerified) {
-        const isBoot = u.email === BOOTSTRAP_ADMIN_EMAIL;
-        if (isBoot) {
-          setIsAdmin(true);
-        } else {
-          try {
-            const adminDoc = await getDoc(doc(db, 'admins', u.uid));
-            setIsAdmin(adminDoc.exists());
-          } catch {
-            setIsAdmin(false);
-          }
-        }
-        // Ensure user profile doc exists
-        const profileRef = doc(db, 'users', u.uid);
-        try {
-          const snap = await getDoc(profileRef);
-          if (!snap.exists()) {
-            await setDoc(profileRef, {
-              uid: u.uid,
-              displayName: clip(u.displayName || 'Anggota Keluarga', FIELD_LIMITS.displayName),
-              nickname: '',
-              photoUrl: clip(u.photoURL || '', FIELD_LIMITS.photoUrl),
-              memberId: '',
-              city: '',
-              occupation: '',
-              bio: '',
-              createdAt: serverTimestamp(),
-              updatedAt: serverTimestamp(),
-            });
-          }
-        } catch (err) {
-          console.error('Gagal menginisialisasi profil pengguna:', err);
-        }
+      if (u) {
+        setIsAdmin(isLocalAdmin(u.uid));
       } else {
         setIsAdmin(false);
       }
@@ -157,151 +113,46 @@ export default function App() {
     return unsub;
   }, []);
 
-  // 2. Real-time data listeners (gated strictly on verified authenticated user)
-  const uid = user?.emailVerified ? user.uid : undefined;
+  // 2. Real-time local DB listeners (synced across tabs via BroadcastChannel)
+  const uid = user?.uid;
 
   useEffect(() => {
     if (!authReady || !uid) return;
 
-    const unsubs: Array<() => void> = [];
+    const unsub = subscribeLocalDb((snap) => {
+      const adminFlag = Boolean(snap.admins[uid]);
+      setIsAdmin(adminFlag);
+      setUserProfile(snap.users[uid] || null);
+      setPrivateContact(snap.userPrivateContacts[uid] || null);
+      setSecuritySettings(snap.settings.security || null);
 
-    unsubs.push(
-      onSnapshot(
-        doc(db, 'users', uid),
-        (snap) => {
-          if (snap.exists()) setUserProfile(snap.data() as UserProfile);
-        },
-        (err) => handleFirestoreError(err, OperationType.GET, `users/${uid}`)
-      )
-    );
-
-    unsubs.push(
-      onSnapshot(
-        doc(db, 'users', uid, 'private', 'contact'),
-        (snap) => {
-          if (snap.exists()) setPrivateContact(snap.data() as UserPrivateContact);
-        },
-        (err) => handleFirestoreError(err, OperationType.GET, `users/${uid}/private/contact`)
-      )
-    );
-
-    unsubs.push(
-      onSnapshot(
-        doc(db, 'settings', 'security'),
-        (snap) => {
-          if (snap.exists()) setSecuritySettings(snap.data() as SecuritySettings);
-        },
-        (err) => handleFirestoreError(err, OperationType.GET, 'settings/security')
-      )
-    );
-
-    unsubs.push(
-      onSnapshot(
-        query(collection(db, 'familyMembers'), where('gender', 'in', ['L', 'P']), limit(500)),
-        (snap) => {
-          const list = snap.docs.map((d) => d.data() as FamilyMember);
-          setMembers(list);
-          setSelectedMember((prev) => (prev ? list.find((m) => m.id === prev.id) || null : null));
-        },
-        (err) => handleFirestoreError(err, OperationType.LIST, 'familyMembers')
-      )
-    );
-
-    unsubs.push(
-      onSnapshot(
-        query(collection(db, 'boardContacts'), where('visibility', '==', 'family'), limit(40)),
-        (snap) => setBoardContacts(snap.docs.map((d) => d.data() as BoardContact)),
-        (err) => handleFirestoreError(err, OperationType.LIST, 'boardContacts')
-      )
-    );
-
-    if (isAdmin) {
-      unsubs.push(
-        onSnapshot(
-          query(collection(db, 'users'), limit(100)),
-          (snap) => setAllUsers(snap.docs.map((d) => d.data() as UserProfile)),
-          (err) => handleFirestoreError(err, OperationType.LIST, 'users')
-        )
+      const memberList = Object.values(snap.familyMembers);
+      setMembers(memberList);
+      setSelectedMember((prev) =>
+        prev ? memberList.find((m) => m.id === prev.id) || null : null
       );
-    }
 
-    unsubs.push(
-      onSnapshot(
-        query(collection(db, 'albums'), where('visibility', '==', 'family'), limit(50)),
-        (snap) => setAlbums(snap.docs.map((d) => d.data() as PhotoAlbum)),
-        (err) => handleFirestoreError(err, OperationType.LIST, 'albums')
-      )
-    );
+      setBoardContacts(Object.values(snap.boardContacts));
+      setAllUsers(adminFlag ? Object.values(snap.users) : []);
+      setAlbums(Object.values(snap.albums));
+      setPhotos(Object.values(snap.photos));
+      setEvents(Object.values(snap.events));
 
-    unsubs.push(
-      onSnapshot(
-        query(collection(db, 'photos'), where('visibility', '==', 'family'), limit(100)),
-        (snap) => setPhotos(snap.docs.map((d) => d.data() as GalleryPhoto)),
-        (err) => handleFirestoreError(err, OperationType.LIST, 'photos')
-      )
-    );
+      const allReqs = Object.values(snap.memberRequests);
+      setRequests(adminFlag ? allReqs : allReqs.filter((r) => r.submittedBy === uid));
 
-    unsubs.push(
-      onSnapshot(
-        query(
-          collection(db, 'events'),
-          where('category', 'in', ['arisan', 'reuni', 'rapat', 'syukuran', 'lainnya']),
-          limit(80)
-        ),
-        (snap) => setEvents(snap.docs.map((d) => d.data() as FamilyEvent)),
-        (err) => handleFirestoreError(err, OperationType.LIST, 'events')
-      )
-    );
-
-    // Scoped memberRequests query matching Firestore list rule
-    const reqQuery = isAdmin
-      ? query(collection(db, 'memberRequests'), limit(60))
-      : query(collection(db, 'memberRequests'), where('submittedBy', '==', uid), limit(30));
-
-    unsubs.push(
-      onSnapshot(
-        reqQuery,
-        (snap) => setRequests(snap.docs.map((d) => d.data() as MemberRequest)),
-        (err) => handleFirestoreError(err, OperationType.LIST, 'memberRequests')
-      )
-    );
-
-    // Scoped real-time notifications queries matching rules
-    unsubs.push(
-      onSnapshot(
-        query(collection(db, 'notifications'), where('targetScope', '==', 'all'), limit(40)),
-        (snap) => setNotificationsAll(snap.docs.map((d) => d.data() as FamilyNotification)),
-        (err) => handleFirestoreError(err, OperationType.LIST, 'notifications')
-      )
-    );
-
-    unsubs.push(
-      onSnapshot(
-        query(
-          collection(db, 'notifications'),
-          where('targetScope', '==', 'user'),
-          where('targetUid', '==', uid),
-          limit(20)
-        ),
-        (snap) => setNotificationsUser(snap.docs.map((d) => d.data() as FamilyNotification)),
-        (err) => handleFirestoreError(err, OperationType.LIST, 'notifications')
-      )
-    );
-
-    if (isAdmin) {
-      unsubs.push(
-        onSnapshot(
-          query(collection(db, 'notifications'), where('targetScope', '==', 'admins'), limit(30)),
-          (snap) => setNotificationsAdmin(snap.docs.map((d) => d.data() as FamilyNotification)),
-          (err) => handleFirestoreError(err, OperationType.LIST, 'notifications')
-        )
+      const allNotifs = Object.values(snap.notifications);
+      setNotificationsAll(allNotifs.filter((n) => n.targetScope === 'all'));
+      setNotificationsUser(
+        allNotifs.filter((n) => n.targetScope === 'user' && n.targetUid === uid)
       );
-    }
+      setNotificationsAdmin(
+        adminFlag ? allNotifs.filter((n) => n.targetScope === 'admins') : []
+      );
+    });
 
-    return () => {
-      unsubs.forEach((u) => u());
-    };
-  }, [authReady, uid, isAdmin]);
+    return unsub;
+  }, [authReady, uid]);
 
   const notifications = useMemo(() => {
     const map = new Map<string, FamilyNotification>();
@@ -334,24 +185,36 @@ export default function App() {
     });
   }, [notifications, uid]);
 
-  const handleSignIn = async () => {
+  const handleLogin = async (payload: { email: string; password: string }) => {
     setAuthLoading(true);
     setAuthError(null);
     try {
-      await signInWithPopup(auth, googleProvider);
+      await loginLocalAccount(payload);
     } catch (err) {
-      setAuthError(
-        err instanceof Error && err.message.includes('popup-closed')
-          ? 'Jendela masuk ditutup sebelum selesai.'
-          : 'Gagal masuk dengan Google. Pastikan pop-up browser diizinkan.'
-      );
+      setAuthError(err instanceof Error ? err.message : 'Gagal masuk ke akun lokal.');
+    } finally {
+      setAuthLoading(false);
+    }
+  };
+
+  const handleRegister = async (payload: {
+    displayName: string;
+    email: string;
+    password: string;
+  }) => {
+    setAuthLoading(true);
+    setAuthError(null);
+    try {
+      await registerLocalAccount(payload);
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : 'Gagal mendaftarkan akun baru.');
     } finally {
       setAuthLoading(false);
     }
   };
 
   const handleSignOut = async () => {
-    await signOut(auth);
+    logoutLocalAccount();
     setMembers([]);
     setRequests([]);
     setAlbums([]);
@@ -373,8 +236,8 @@ export default function App() {
     ) => {
       if (!uid) return;
       const id = sanitizeId('notif');
-      try {
-        await setDoc(doc(db, 'notifications', id), {
+      mutateLocalDb((draft) => {
+        draft.notifications[id] = {
           id,
           title: clip(title, FIELD_LIMITS.notificationTitle),
           body: clip(body, FIELD_LIMITS.notificationBody),
@@ -383,11 +246,9 @@ export default function App() {
           targetUid: targetScope === 'user' ? targetUid : '',
           relatedTab,
           createdBy: uid,
-          createdAt: serverTimestamp(),
-        });
-      } catch (err) {
-        handleFirestoreError(err, OperationType.CREATE, `notifications/${id}`);
-      }
+          createdAt: createTimestamp(),
+        };
+      });
     },
     [uid]
   );
@@ -403,74 +264,81 @@ export default function App() {
   };
 
   const handleUpdateMember = async (id: string, patch: Partial<FamilyMember>) => {
-    try {
-      const existing = members.find((m) => m.id === id);
-      const batch = writeBatch(db);
-      batch.update(doc(db, 'familyMembers', id), {
+    const now = createTimestamp();
+    mutateLocalDb((draft) => {
+      const existing = draft.familyMembers[id];
+      if (!existing) return;
+      draft.familyMembers[id] = {
+        ...existing,
         ...patch,
-        updatedAt: serverTimestamp(),
-      });
+        updatedAt: now,
+      };
 
       // Keep spouseId strictly bidirectional when admin updates spouse link
-      if (isAdmin && patch.spouseId !== undefined && existing && patch.spouseId !== existing.spouseId) {
-        if (existing.spouseId && members.some((m) => m.id === existing.spouseId)) {
-          batch.update(doc(db, 'familyMembers', existing.spouseId), {
+      if (isAdmin && patch.spouseId !== undefined && patch.spouseId !== existing.spouseId) {
+        if (existing.spouseId && draft.familyMembers[existing.spouseId]) {
+          draft.familyMembers[existing.spouseId] = {
+            ...draft.familyMembers[existing.spouseId],
             spouseId: '',
-            updatedAt: serverTimestamp(),
-          });
+            updatedAt: now,
+          };
         }
-        if (patch.spouseId && members.some((m) => m.id === patch.spouseId)) {
-          const newSpouse = members.find((m) => m.id === patch.spouseId)!;
-          if (newSpouse.spouseId && newSpouse.spouseId !== id && members.some((m) => m.id === newSpouse.spouseId)) {
-            batch.update(doc(db, 'familyMembers', newSpouse.spouseId), {
+        if (patch.spouseId && draft.familyMembers[patch.spouseId]) {
+          const newSpouse = draft.familyMembers[patch.spouseId];
+          if (
+            newSpouse.spouseId &&
+            newSpouse.spouseId !== id &&
+            draft.familyMembers[newSpouse.spouseId]
+          ) {
+            draft.familyMembers[newSpouse.spouseId] = {
+              ...draft.familyMembers[newSpouse.spouseId],
               spouseId: '',
-              updatedAt: serverTimestamp(),
-            });
+              updatedAt: now,
+            };
           }
-          batch.update(doc(db, 'familyMembers', patch.spouseId), {
+          draft.familyMembers[patch.spouseId] = {
+            ...draft.familyMembers[patch.spouseId],
             spouseId: id,
-            updatedAt: serverTimestamp(),
-          });
+            updatedAt: now,
+          };
         }
       }
-
-      await batch.commit();
-    } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `familyMembers/${id}`);
-    }
+    });
   };
 
   const handleDeleteMember = async (id: string) => {
     if (!isAdmin) return;
-    try {
-      const target = members.find((m) => m.id === id);
-      const batch = writeBatch(db);
-      batch.delete(doc(db, 'familyMembers', id));
+    const now = createTimestamp();
+    mutateLocalDb((draft) => {
+      const target = draft.familyMembers[id];
+      delete draft.familyMembers[id];
 
-      // Clear dangling spouseId on partner(s)
-      members.forEach((m) => {
-        if (m.id === id) return;
-        const fix: Record<string, unknown> = {};
-        if (m.spouseId === id) fix.spouseId = '';
-        if (m.parentId === id) fix.parentId = '';
-        if (Object.keys(fix).length > 0) {
-          fix.updatedAt = serverTimestamp();
-          batch.update(doc(db, 'familyMembers', m.id), fix);
+      // Clear dangling spouseId & parentId references
+      Object.values(draft.familyMembers).forEach((m) => {
+        let changed = false;
+        const next = { ...m };
+        if (next.spouseId === id) {
+          next.spouseId = '';
+          changed = true;
+        }
+        if (next.parentId === id) {
+          next.parentId = '';
+          changed = true;
+        }
+        if (changed) {
+          next.updatedAt = now;
+          draft.familyMembers[m.id] = next;
         }
       });
 
-      // Clear linked memberId on user profile if present
-      if (target?.linkedUid && allUsers.some((u) => u.uid === target.linkedUid)) {
-        batch.update(doc(db, 'users', target.linkedUid), {
+      if (target?.linkedUid && draft.users[target.linkedUid]) {
+        draft.users[target.linkedUid] = {
+          ...draft.users[target.linkedUid],
           memberId: '',
-          updatedAt: serverTimestamp(),
-        });
+          updatedAt: now,
+        };
       }
-
-      await batch.commit();
-    } catch (err) {
-      handleFirestoreError(err, OperationType.DELETE, `familyMembers/${id}`);
-    }
+    });
   };
 
   const collectGenerationShiftIds = useCallback(
@@ -525,13 +393,12 @@ export default function App() {
   const handleDirectCreateMember = async (payload: DirectCreateMemberPayload) => {
     if (!uid || !isAdmin) return;
     const newMemberId = sanitizeId('m');
-    try {
-      const batch = writeBatch(db);
-      const newRef = doc(db, 'familyMembers', newMemberId);
-      const parentId = payload.relationType === 'child' ? payload.parentId || payload.targetMemberId : '';
-      const spouseId = payload.relationType === 'spouse' ? payload.targetMemberId : '';
+    const now = createTimestamp();
+    const parentId = payload.relationType === 'child' ? payload.parentId || payload.targetMemberId : '';
+    const spouseId = payload.relationType === 'spouse' ? payload.targetMemberId : '';
 
-      batch.set(newRef, {
+    mutateLocalDb((draft) => {
+      draft.familyMembers[newMemberId] = {
         id: newMemberId,
         fullName: payload.fullName,
         nickname: payload.nickname,
@@ -552,7 +419,7 @@ export default function App() {
           payload.relationType === 'root'
             ? 'Leluhur'
             : payload.relationType === 'spouse'
-            ? 'Menantu / Pasangan'
+            ? 'Pasangan'
             : payload.relationType === 'parent'
             ? 'Orang Tua'
             : 'Anak',
@@ -560,50 +427,46 @@ export default function App() {
         isAlive: payload.isAlive,
         boardRole: '',
         createdBy: uid,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
+        createdAt: now,
+        updatedAt: now,
+      };
 
-      if (payload.relationType === 'spouse' && payload.targetMemberId) {
-        batch.update(doc(db, 'familyMembers', payload.targetMemberId), {
+      if (payload.relationType === 'spouse' && payload.targetMemberId && draft.familyMembers[payload.targetMemberId]) {
+        draft.familyMembers[payload.targetMemberId] = {
+          ...draft.familyMembers[payload.targetMemberId],
           spouseId: newMemberId,
-          updatedAt: serverTimestamp(),
-        });
+          updatedAt: now,
+        };
       }
 
-      if (payload.relationType === 'parent' && payload.targetMemberId) {
+      if (payload.relationType === 'parent' && payload.targetMemberId && draft.familyMembers[payload.targetMemberId]) {
         const shiftUpdates = collectGenerationShiftIds(payload.targetMemberId);
         const targetNextGen = shiftUpdates.get(payload.targetMemberId);
-        const targetPatch: Record<string, unknown> = {
+        draft.familyMembers[payload.targetMemberId] = {
+          ...draft.familyMembers[payload.targetMemberId],
           parentId: newMemberId,
-          updatedAt: serverTimestamp(),
+          ...(targetNextGen !== undefined ? { generation: targetNextGen } : {}),
+          updatedAt: now,
         };
-        if (targetNextGen !== undefined) {
-          targetPatch.generation = targetNextGen;
-        }
-        batch.update(doc(db, 'familyMembers', payload.targetMemberId), targetPatch);
 
         shiftUpdates.forEach((nextGen, mId) => {
-          if (mId === payload.targetMemberId) return;
-          batch.update(doc(db, 'familyMembers', mId), {
+          if (mId === payload.targetMemberId || !draft.familyMembers[mId]) return;
+          draft.familyMembers[mId] = {
+            ...draft.familyMembers[mId],
             generation: nextGen,
-            updatedAt: serverTimestamp(),
-          });
+            updatedAt: now,
+          };
         });
       }
+    });
 
-      await batch.commit();
-
-      await pushNotification(
-        'Anggota Baru Ditambahkan',
-        `${payload.fullName} telah ditambahkan langsung oleh pengurus ke pohon silsilah keluarga.`,
-        'approved',
-        'all',
-        'tree'
-      );
-    } catch (err) {
-      handleFirestoreError(err, OperationType.WRITE, `familyMembers/${newMemberId}`);
-    }
+    await pushNotification(
+      'Anggota Baru Ditambahkan',
+      `${payload.fullName} telah ditambahkan langsung oleh pengurus ke pohon silsilah keluarga.`,
+      'approved',
+      'all',
+      'tree'
+    );
   };
 
   const handleSubmitMemberRequest = async (payload: {
@@ -630,8 +493,9 @@ export default function App() {
     if (!uid) return;
     const id = sanitizeId('req');
     const requesterName = clip(userProfile?.displayName || user?.displayName || 'Anggota', FIELD_LIMITS.displayName);
-    try {
-      await setDoc(doc(db, 'memberRequests', id), {
+    const now = createTimestamp();
+    mutateLocalDb((draft) => {
+      draft.memberRequests[id] = {
         id,
         submittedBy: uid,
         submittedByName: requesterName,
@@ -639,40 +503,39 @@ export default function App() {
         status: 'pending',
         reviewedBy: '',
         reviewNote: '',
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-      await pushNotification(
-        'Pengajuan Anggota Baru',
-        `${requesterName} mengajukan ${payload.fullName} untuk diverifikasi pengurus.`,
-        'request',
-        'admins',
-        'board'
-      );
-    } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, `memberRequests/${id}`);
-    }
+        createdAt: now,
+        updatedAt: now,
+      };
+    });
+    await pushNotification(
+      'Pengajuan Anggota Baru',
+      `${requesterName} mengajukan ${payload.fullName} untuk diverifikasi pengurus.`,
+      'request',
+      'admins',
+      'board'
+    );
   };
 
   const handleReviewRequest = async (req: MemberRequest, decision: 'approved' | 'rejected', note: string) => {
     if (!uid || !isAdmin) return;
-    try {
-      const batch = writeBatch(db);
-      const reqRef = doc(db, 'memberRequests', req.id);
-      batch.update(reqRef, {
-        status: decision,
-        reviewedBy: uid,
-        reviewNote: clip(note, FIELD_LIMITS.reviewNote),
-        updatedAt: serverTimestamp(),
-      });
+    const now = createTimestamp();
+    mutateLocalDb((draft) => {
+      if (draft.memberRequests[req.id]) {
+        draft.memberRequests[req.id] = {
+          ...draft.memberRequests[req.id],
+          status: decision,
+          reviewedBy: uid,
+          reviewNote: clip(note, FIELD_LIMITS.reviewNote),
+          updatedAt: now,
+        };
+      }
 
       if (decision === 'approved') {
         const newMemberId = sanitizeId('m');
-        const newRef = doc(db, 'familyMembers', newMemberId);
         const parentId = req.relationType === 'child' ? req.targetMemberId : '';
         const spouseId = req.relationType === 'spouse' ? req.targetMemberId : '';
         const isAlive = req.isAlive ?? true;
-        batch.set(newRef, {
+        draft.familyMembers[newMemberId] = {
           id: newMemberId,
           fullName: req.fullName,
           nickname: req.nickname,
@@ -693,7 +556,7 @@ export default function App() {
             req.relationType === 'root'
               ? 'Leluhur'
               : req.relationType === 'spouse'
-              ? 'Menantu / Pasangan'
+              ? 'Pasangan'
               : req.relationType === 'parent'
               ? 'Orang Tua'
               : 'Anak',
@@ -701,139 +564,132 @@ export default function App() {
           isAlive,
           boardRole: '',
           createdBy: uid,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
+          createdAt: now,
+          updatedAt: now,
+        };
 
-        if (req.relationType === 'spouse' && req.targetMemberId) {
-          batch.update(doc(db, 'familyMembers', req.targetMemberId), {
+        if (req.relationType === 'spouse' && req.targetMemberId && draft.familyMembers[req.targetMemberId]) {
+          draft.familyMembers[req.targetMemberId] = {
+            ...draft.familyMembers[req.targetMemberId],
             spouseId: newMemberId,
-            updatedAt: serverTimestamp(),
-          });
+            updatedAt: now,
+          };
         }
 
-        if (req.relationType === 'parent' && req.targetMemberId) {
+        if (req.relationType === 'parent' && req.targetMemberId && draft.familyMembers[req.targetMemberId]) {
           const shiftUpdates = collectGenerationShiftIds(req.targetMemberId);
           const targetNextGen = shiftUpdates.get(req.targetMemberId);
-          const targetPatch: Record<string, unknown> = {
+          draft.familyMembers[req.targetMemberId] = {
+            ...draft.familyMembers[req.targetMemberId],
             parentId: newMemberId,
-            updatedAt: serverTimestamp(),
+            ...(targetNextGen !== undefined ? { generation: targetNextGen } : {}),
+            updatedAt: now,
           };
-          if (targetNextGen !== undefined) {
-            targetPatch.generation = targetNextGen;
-          }
-          batch.update(doc(db, 'familyMembers', req.targetMemberId), targetPatch);
 
           shiftUpdates.forEach((nextGen, mId) => {
-            if (mId === req.targetMemberId) return;
-            batch.update(doc(db, 'familyMembers', mId), {
+            if (mId === req.targetMemberId || !draft.familyMembers[mId]) return;
+            draft.familyMembers[mId] = {
+              ...draft.familyMembers[mId],
               generation: nextGen,
-              updatedAt: serverTimestamp(),
-            });
+              updatedAt: now,
+            };
           });
         }
       }
+    });
 
-      await batch.commit();
-
-      await pushNotification(
-        decision === 'approved' ? 'Pengajuan Anggota Disetujui' : 'Pengajuan Anggota Ditolak',
-        decision === 'approved'
-          ? `${req.fullName} telah resmi ditambahkan ke pohon silsilah keluarga.`
-          : `Pengajuan untuk ${req.fullName} ditolak. ${note || 'Hubungi pengurus untuk info lanjut.'}`,
-        decision,
-        'user',
-        decision === 'approved' ? 'tree' : 'board',
-        req.submittedBy
-      );
-    } catch (err) {
-      handleFirestoreError(err, OperationType.WRITE, `memberRequests/${req.id}`);
-    }
+    await pushNotification(
+      decision === 'approved' ? 'Pengajuan Anggota Disetujui' : 'Pengajuan Anggota Ditolak',
+      decision === 'approved'
+        ? `${req.fullName} telah resmi ditambahkan ke pohon silsilah keluarga.`
+        : `Pengajuan untuk ${req.fullName} ditolak. ${note || 'Hubungi pengurus untuk info lanjut.'}`,
+      decision,
+      'user',
+      decision === 'approved' ? 'tree' : 'board',
+      req.submittedBy
+    );
   };
 
   const handleResetMemberLogin = async (member: FamilyMember, revokeAdmin = false) => {
     if (!uid || !isAdmin || !member.linkedUid) return;
     const oldUid = member.linkedUid;
-    try {
-      const batch = writeBatch(db);
-      batch.update(doc(db, 'familyMembers', member.id), {
-        linkedUid: '',
-        updatedAt: serverTimestamp(),
-      });
-      if (allUsers.some((u) => u.uid === oldUid)) {
-        batch.update(doc(db, 'users', oldUid), {
+    const now = createTimestamp();
+    mutateLocalDb((draft) => {
+      if (draft.familyMembers[member.id]) {
+        draft.familyMembers[member.id] = {
+          ...draft.familyMembers[member.id],
+          linkedUid: '',
+          updatedAt: now,
+        };
+      }
+      if (draft.users[oldUid]) {
+        draft.users[oldUid] = {
+          ...draft.users[oldUid],
           memberId: '',
-          updatedAt: serverTimestamp(),
-        });
+          updatedAt: now,
+        };
       }
       if (revokeAdmin) {
-        batch.delete(doc(db, 'admins', oldUid));
+        delete draft.admins[oldUid];
       }
-      await batch.commit();
+    });
 
-      await pushNotification(
-        'Reset Login Anggota',
-        `Tautan login lama untuk ${member.fullName} telah dilepas oleh pengurus${revokeAdmin ? ' beserta pencabutan akses pengurus' : ''}.`,
-        'announcement',
-        'admins',
-        'board'
-      );
-    } catch (err) {
-      handleFirestoreError(err, OperationType.WRITE, `familyMembers/${member.id}`);
-    }
+    await pushNotification(
+      'Reset Login Anggota',
+      `Tautan login lama untuk ${member.fullName} telah dilepas oleh pengurus${revokeAdmin ? ' beserta pencabutan akses pengurus' : ''}.`,
+      'announcement',
+      'admins',
+      'board'
+    );
   };
 
   const handleRelinkMemberLogin = async (memberId: string, newUid: string) => {
     if (!uid || !isAdmin || !newUid) return;
     const targetMember = members.find((m) => m.id === memberId);
     const oldUid = targetMember?.linkedUid || '';
-    try {
-      const batch = writeBatch(db);
-      if (oldUid && oldUid !== newUid && allUsers.some((u) => u.uid === oldUid)) {
-        batch.update(doc(db, 'users', oldUid), {
+    const now = createTimestamp();
+    mutateLocalDb((draft) => {
+      if (oldUid && oldUid !== newUid && draft.users[oldUid]) {
+        draft.users[oldUid] = {
+          ...draft.users[oldUid],
           memberId: '',
-          updatedAt: serverTimestamp(),
-        });
+          updatedAt: now,
+        };
       }
-      batch.update(doc(db, 'familyMembers', memberId), {
-        linkedUid: newUid,
-        updatedAt: serverTimestamp(),
-      });
-      if (allUsers.some((u) => u.uid === newUid)) {
-        batch.update(doc(db, 'users', newUid), {
+      if (draft.familyMembers[memberId]) {
+        draft.familyMembers[memberId] = {
+          ...draft.familyMembers[memberId],
+          linkedUid: newUid,
+          updatedAt: now,
+        };
+      }
+      if (draft.users[newUid]) {
+        draft.users[newUid] = {
+          ...draft.users[newUid],
           memberId,
-          updatedAt: serverTimestamp(),
-        });
+          updatedAt: now,
+        };
       }
-      await batch.commit();
+    });
 
-      if (targetMember) {
-        await pushNotification(
-          'Tautan Login Diperbarui',
-          `Profil ${targetMember.fullName} telah ditautkan ke akun Google yang baru.`,
-          'announcement',
-          'admins',
-          'board'
-        );
-      }
-    } catch (err) {
-      handleFirestoreError(err, OperationType.WRITE, `familyMembers/${memberId}`);
+    if (targetMember) {
+      await pushNotification(
+        'Tautan Login Diperbarui',
+        `Profil ${targetMember.fullName} telah ditautkan ke akun baru.`,
+        'announcement',
+        'admins',
+        'board'
+      );
     }
   };
 
   const handleLookupMemberEmail = async (targetUid: string): Promise<string> => {
     if (!isAdmin || !targetUid) return 'Tidak tersedia';
-    try {
-      const snap = await getDoc(doc(db, 'users', targetUid, 'private', 'contact'));
-      if (snap.exists()) {
-        const data = snap.data() as UserPrivateContact;
-        return data.email || 'Email belum diisi pada profil anggota';
-      }
-      return 'Data kontak privat belum tersedia untuk akun ini';
-    } catch (err) {
-      handleFirestoreError(err, OperationType.GET, `users/${targetUid}/private/contact`);
-      return 'Gagal memuat email';
+    const data = readLocalDb().userPrivateContacts[targetUid];
+    if (data) {
+      return data.email || 'Email belum diisi pada profil anggota';
     }
+    return 'Data kontak privat belum tersedia untuk akun ini';
   };
 
   const handleSaveProfile = async (
@@ -841,20 +697,31 @@ export default function App() {
     contactPatch: Pick<UserPrivateContact, 'email' | 'phone' | 'whatsapp' | 'address' | 'emergencyContact'>
   ) => {
     if (!uid) return;
-    try {
-      await updateDoc(doc(db, 'users', uid), {
+    const now = createTimestamp();
+    mutateLocalDb((draft) => {
+      const existing = draft.users[uid] || {
+        uid,
+        displayName: user?.displayName || 'Anggota',
+        nickname: '',
+        photoUrl: '',
+        memberId: '',
+        city: '',
+        occupation: '',
+        bio: '',
+        createdAt: now,
+      };
+      draft.users[uid] = {
+        ...existing,
         ...profilePatch,
-        updatedAt: serverTimestamp(),
-      });
-      await setDoc(doc(db, 'users', uid, 'private', 'contact'), {
+        updatedAt: now,
+      };
+      draft.userPrivateContacts[uid] = {
         uid,
         ...contactPatch,
         email: contactPatch.email || clip(user?.email || '', FIELD_LIMITS.email),
-        updatedAt: serverTimestamp(),
-      });
-    } catch (err) {
-      handleFirestoreError(err, OperationType.WRITE, `users/${uid}`);
-    }
+        updatedAt: now,
+      };
+    });
   };
 
   const handleCreateAlbum = async (payload: {
@@ -865,19 +732,18 @@ export default function App() {
   }) => {
     if (!uid) return;
     const id = sanitizeId('alb');
-    try {
-      await setDoc(doc(db, 'albums', id), {
+    const now = createTimestamp();
+    mutateLocalDb((draft) => {
+      draft.albums[id] = {
         id,
         ...payload,
         visibility: 'family',
         createdBy: uid,
         createdByName: clip(userProfile?.displayName || user?.displayName || 'Anggota', FIELD_LIMITS.displayName),
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, `albums/${id}`);
-    }
+        createdAt: now,
+        updatedAt: now,
+      };
+    });
   };
 
   const handleAddPhoto = async (payload: {
@@ -890,33 +756,29 @@ export default function App() {
     if (!uid) return;
     const id = sanitizeId('ph');
     const uploader = clip(userProfile?.displayName || user?.displayName || 'Anggota', FIELD_LIMITS.displayName);
-    try {
-      await setDoc(doc(db, 'photos', id), {
+    mutateLocalDb((draft) => {
+      draft.photos[id] = {
         id,
         ...payload,
         visibility: 'family',
         uploaderId: uid,
         uploaderName: uploader,
-        createdAt: serverTimestamp(),
-      });
-      await pushNotification(
-        'Foto Kenangan Baru',
-        `${uploader} mengunggah foto "${payload.title}" ke galeri keluarga.`,
-        'photo',
-        'all',
-        'gallery'
-      );
-    } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, `photos/${id}`);
-    }
+        createdAt: createTimestamp(),
+      };
+    });
+    await pushNotification(
+      'Foto Kenangan Baru',
+      `${uploader} mengunggah foto "${payload.title}" ke galeri keluarga.`,
+      'photo',
+      'all',
+      'gallery'
+    );
   };
 
   const handleDeletePhoto = async (id: string) => {
-    try {
-      await deleteDoc(doc(db, 'photos', id));
-    } catch (err) {
-      handleFirestoreError(err, OperationType.DELETE, `photos/${id}`);
-    }
+    mutateLocalDb((draft) => {
+      delete draft.photos[id];
+    });
   };
 
   const handleCreateEvent = async (payload: {
@@ -930,32 +792,32 @@ export default function App() {
   }) => {
     if (!uid) return;
     const id = sanitizeId('ev');
-    try {
-      await setDoc(doc(db, 'events', id), {
+    const now = createTimestamp();
+    mutateLocalDb((draft) => {
+      draft.events[id] = {
         id,
         ...payload,
         createdBy: uid,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-      await pushNotification(
-        `Acara Baru: ${payload.title}`,
-        `Dijadwalkan pada ${payload.date}${payload.location ? ` di ${payload.location}` : ''}.`,
-        'event',
-        'all',
-        'calendar'
-      );
-    } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, `events/${id}`);
-    }
+        createdAt: now,
+        updatedAt: now,
+      };
+    });
+    await pushNotification(
+      `Acara Baru: ${payload.title}`,
+      `Dijadwalkan pada ${payload.date}${payload.location ? ` di ${payload.location}` : ''}.`,
+      'event',
+      'all',
+      'calendar'
+    );
   };
 
   const handleDeleteEvent = async (id: string) => {
-    try {
-      await deleteDoc(doc(db, 'events', id));
-    } catch (err) {
-      handleFirestoreError(err, OperationType.DELETE, `events/${id}`);
-    }
+    mutateLocalDb((draft) => {
+      delete draft.events[id];
+      Object.keys(draft.eventRsvps).forEach((k) => {
+        if (k.startsWith(`${id}__`)) delete draft.eventRsvps[k];
+      });
+    });
   };
 
   const handleSaveContact = async (
@@ -963,26 +825,23 @@ export default function App() {
   ) => {
     if (!uid || !isAdmin) return;
     const id = sanitizeId('bc');
-    try {
-      await setDoc(doc(db, 'boardContacts', id), {
+    const now = createTimestamp();
+    mutateLocalDb((draft) => {
+      draft.boardContacts[id] = {
         id,
         ...payload,
         visibility: 'family',
         createdBy: uid,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, `boardContacts/${id}`);
-    }
+        createdAt: now,
+        updatedAt: now,
+      };
+    });
   };
 
   const handleDeleteContact = async (id: string) => {
-    try {
-      await deleteDoc(doc(db, 'boardContacts', id));
-    } catch (err) {
-      handleFirestoreError(err, OperationType.DELETE, `boardContacts/${id}`);
-    }
+    mutateLocalDb((draft) => {
+      delete draft.boardContacts[id];
+    });
   };
 
   const handleUpdateSecuritySettings = async (payload: {
@@ -996,34 +855,30 @@ export default function App() {
     const nextHash = payload.newVerificationCode
       ? await sha256Hex(payload.newVerificationCode)
       : securitySettings?.codeHash || (await sha256Hex('194508'));
-    try {
-      await setDoc(doc(db, 'settings', 'security'), {
+    mutateLocalDb((draft) => {
+      draft.settings.security = {
         codeHash: nextHash,
         familyName: payload.familyName,
         originCity: payload.originCity,
         securityQuestion: payload.securityQuestion,
         chatKeyHint: payload.chatKeyHint,
         updatedBy: uid,
-        updatedAt: serverTimestamp(),
-      });
-    } catch (err) {
-      handleFirestoreError(err, OperationType.WRITE, 'settings/security');
-    }
+        updatedAt: createTimestamp(),
+      };
+    });
   };
 
   const handleAppointAdmin = async (targetUid: string, displayName: string, role: BoardRoleCode) => {
     if (!uid || !isAdmin) return;
-    try {
-      await setDoc(doc(db, 'admins', targetUid), {
+    mutateLocalDb((draft) => {
+      draft.admins[targetUid] = {
         uid: targetUid,
         role,
         displayName: clip(displayName, FIELD_LIMITS.displayName),
         appointedBy: uid,
-        createdAt: serverTimestamp(),
-      });
-    } catch (err) {
-      handleFirestoreError(err, OperationType.WRITE, `admins/${targetUid}`);
-    }
+        createdAt: createTimestamp(),
+      };
+    });
   };
 
   const handleMarkAllRead = () => {
@@ -1044,17 +899,15 @@ export default function App() {
     );
   }
 
-  if (!user || !user.emailVerified) {
+  if (!user) {
     return (
       <ErrorBoundary>
         <AuthGate
-          onSignIn={handleSignIn}
+          onLogin={handleLogin}
+          onRegister={handleRegister}
           loading={authLoading}
-          error={
-            user && !user.emailVerified
-              ? 'Email akun Anda belum terverifikasi. Gunakan akun Google terverifikasi.'
-              : authError
-          }
+          error={authError}
+          onClearError={() => setAuthError(null)}
         />
         <OfflineIndicator />
       </ErrorBoundary>

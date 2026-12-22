@@ -1,5 +1,4 @@
 import React, { useMemo, useState } from 'react';
-import { getDownloadURL, ref, uploadBytes } from 'firebase/storage';
 import {
   ChevronLeft,
   ChevronRight,
@@ -11,7 +10,7 @@ import {
 } from 'lucide-react';
 import type { GalleryPhoto, PhotoAlbum } from '../types';
 import { formatDateID } from '../lib/dates';
-import { storage } from '../lib/firebase';
+import { compressImageToDataUrl } from '../lib/localStore';
 import { clip, FIELD_LIMITS, isValidUrlOrLocalPath } from '../lib/validation';
 import { SafeImage } from './SafeImage';
 
@@ -123,15 +122,12 @@ export const GalleryView: React.FC<GalleryViewProps> = ({
           return;
         }
         try {
-          const storageRef = ref(
-            storage,
-            `gallery/${chosenAlbum}/${Date.now()}_${selectedFile.name.replace(/[^a-zA-Z0-9._-]/g, '_')}`
-          );
-          await uploadBytes(storageRef, selectedFile);
-          finalUrl = await getDownloadURL(storageRef);
-        } catch {
+          finalUrl = await compressImageToDataUrl(selectedFile, 960, 0.72);
+        } catch (err) {
           setUploadError(
-            'Unggah berkas ke Firebase Storage gagal (pastikan Storage rules aktif di konsol Firebase). Anda dapat menempelkan tautan URL gambar secara langsung di bawah.'
+            err instanceof Error
+              ? err.message
+              : 'Gagal memproses berkas foto. Anda dapat menempelkan tautan URL gambar secara langsung di bawah.'
           );
           setSaving(false);
           return;
@@ -144,17 +140,27 @@ export const GalleryView: React.FC<GalleryViewProps> = ({
         return;
       }
 
+      const safeImageUrl = finalUrl.startsWith('data:image/')
+        ? finalUrl
+        : clip(finalUrl, FIELD_LIMITS.photoUrl);
+
       await onAddPhoto({
         albumId: chosenAlbum,
         title: clip(photoForm.title, FIELD_LIMITS.photoTitle),
         caption: clip(photoForm.caption, FIELD_LIMITS.photoCaption),
-        imageUrl: clip(finalUrl, FIELD_LIMITS.photoUrl),
+        imageUrl: safeImageUrl,
         takenDate: clip(photoForm.takenDate, 20),
       });
 
       setPhotoForm({ albumId: chosenAlbum, title: '', caption: '', imageUrl: '', takenDate: '' });
       setSelectedFile(null);
       setShowPhotoModal(false);
+    } catch (err) {
+      setUploadError(
+        err instanceof Error
+          ? err.message
+          : 'Gagal menyimpan foto ke penyimpanan lokal.'
+      );
     } finally {
       setSaving(false);
     }

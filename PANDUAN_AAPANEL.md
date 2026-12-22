@@ -1,6 +1,6 @@
-# Panduan Deploy Sanak ke aaPanel + Cloudflare Tunnel (Tanpa CLI)
+# Panduan Deploy Sanak ke aaPanel + Cloudflare Tunnel (Tanpa CLI & Tanpa Firebase)
 
-Aplikasi ini sudah dilengkapi workflow otomatis agar Anda **tidak perlu mengetik perintah terminal** untuk membuat folder `dist`.
+Aplikasi ini sudah **bebas Firebase sepenuhnya** dan dilengkapi workflow otomatis agar Anda **tidak perlu mengetik perintah terminal** untuk membuat folder `dist`.
 
 ## 1. Ambil File Siap Upload dari GitHub
 1. Sinkronkan/push proyek ini ke repositori GitHub Anda.
@@ -38,8 +38,10 @@ location / {
    - **URL**: `127.0.0.1:80` *(atau port khusus situs aaPanel Anda)*.
 3. Biarkan mode caching Cloudflare di **Standard** agar pembaruan `sw.js` dan `index.html` selalu terbaca.
 
-## 5. Daftarkan Domain di Firebase
-Buka **Firebase Console → Authentication → Settings → Authorized domains → Add domain**, lalu masukkan `silsilah.domainanda.com` (tanpa `https://`) agar login Google berjalan normal.
+## 5. Cara Masuk & Cadangan Data (Tanpa Firebase)
+- Tidak perlu pengaturan domain di Firebase atau database luar.
+- Saat pertama kali membuka situs, pilih tab **Daftar Baru**. **Akun pertama otomatis menjadi Pengurus Keluarga** (kata sandi disimpan terenkripsi dengan hash PBKDF2 di browser).
+- Data keluarga tersimpan lokal di browser masing-masing perangkat. Untuk mencadangkan atau memindahkan data antar perangkat, buka menu **Pengurus → Keamanan & Cadangan → Ekspor Data (.json) / Impor File Cadangan (.json)**.
 
 ## 6. Cara Cek Sudah Berhasil
 Buka situs Anda → tekan **`Ctrl + Shift + R`** → **`Ctrl + Shift + I`** → tab **Elements**.
