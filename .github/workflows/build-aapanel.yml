@@ -1,0 +1,32 @@
+name: Build Siap Upload aaPanel
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+
+jobs:
+  build-aapanel:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ambil kode proyek
+        uses: actions/checkout@v4
+
+      - name: Siapkan Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Pasang dependensi
+        run: bun install
+
+      - name: Build aplikasi statis (dist)
+        run: bun run build
+
+      - name: Simpan paket siap upload ke aaPanel
+        uses: actions/upload-artifact@v4
+        with:
+          name: sanak-aapanel
+          path: dist
+          include-hidden-files: true
+          retention-days: 30
