@@ -17,11 +17,30 @@ export type ChatChannel = 'umum' | 'acara' | 'pengurus';
 export type NotificationType = 'request' | 'approved' | 'rejected' | 'event' | 'photo' | 'birthday' | 'announcement';
 export type NotificationScope = 'all' | 'admins' | 'user';
 
+export type AppRoleCode = 'super_admin' | 'admin' | 'koordinator' | 'anggota';
+
+export interface RoleDefinition {
+  code: AppRoleCode;
+  name: string;
+  level: number;
+  description: string;
+  canManageRoles: boolean;
+  canManageAllMembers: boolean;
+  canApproveRequests: boolean;
+  canManageSettings: boolean;
+  canModerateContent: boolean;
+  sortOrder: number;
+}
+
 export interface LocalAuthUser {
   uid: string;
   email: string;
   displayName: string;
   photoURL?: string;
+  role: AppRoleCode;
+  roleLevel: number;
+  boardRoleTitle?: string;
+  managedBranch?: string;
 }
 
 export interface AdminRole {
@@ -41,6 +60,11 @@ export interface UserProfile {
   city: string;
   occupation: string;
   bio: string;
+  role?: AppRoleCode;
+  roleLevel?: number;
+  boardRoleTitle?: string;
+  managedBranch?: string;
+  isActive?: boolean;
   createdAt?: AppTimestamp;
   updatedAt?: AppTimestamp;
 }

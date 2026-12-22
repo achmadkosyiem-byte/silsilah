@@ -11,9 +11,13 @@ import {
   Users,
 } from 'lucide-react';
 import type {
+  AppRoleCode,
   BoardContact,
   BoardRoleCode,
+  ChatChannel,
+  ChatMessage,
   EventCategory,
+  EventRsvp,
   FamilyEvent,
   FamilyMember,
   FamilyNotification,
@@ -23,25 +27,47 @@ import type {
   MemberRequest,
   PhotoAlbum,
   RelationType,
+  RoleDefinition,
+  RsvpStatus,
   SecuritySettings,
   TabKey,
   UserPrivateContact,
   UserProfile,
 } from './types';
-import { sha256Hex } from './lib/crypto';
 import {
-  createTimestamp,
-  isLocalAdmin,
-  loginLocalAccount,
-  logoutLocalAccount,
-  mutateLocalDb,
-  readLocalDb,
-  registerLocalAccount,
-  subscribeLocalAuth,
-  subscribeLocalDb,
-} from './lib/localStore';
+  addPhotoApi,
+  clearSessionToken,
+  createAlbumApi,
+  createBoardContactApi,
+  createEventApi,
+  createMemberApi,
+  deleteBoardContactApi,
+  deleteChatMessageApi,
+  deleteEventApi,
+  deleteMemberApi,
+  deletePhotoApi,
+  fetchDataVersion,
+  fetchServerState,
+  fetchUserPrivateContact,
+  getRoleLabel,
+  loginAccount,
+  logoutAccount,
+  pushNotificationApi,
+  registerAccount,
+  relinkMemberLoginApi,
+  resetMemberLoginApi,
+  resetUserPassword,
+  reviewMemberRequestApi,
+  saveEventRsvpApi,
+  saveOwnProfile,
+  sendChatMessageApi,
+  setUnauthorizedHandler,
+  submitMemberRequestApi,
+  updateMemberApi,
+  updateSecuritySettingsApi,
+  updateUserRole,
+} from './lib/apiClient';
 import { seedFamilyDemoData } from './lib/seedData';
-import { clip, FIELD_LIMITS, sanitizeId } from './lib/validation';
 import { AuthGate } from './components/AuthGate';
 import { BoardAdminView } from './components/BoardAdminView';
 import { CalendarView } from './components/CalendarView';
@@ -58,11 +84,9 @@ import { TreeCanvas } from './components/TreeCanvas';
 const NOTIF_READ_KEY = 'sanak_last_read_notif_ms';
 
 export default function App() {
-  const [authReady, setAuthReady] = useState(false);
   const [user, setUser] = useState<LocalAuthUser | null>(null);
   const [authLoading, setAuthLoading] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
-  const [isAdmin, setIsAdmin] = useState(false);
 
   const [activeTab, setActiveTab] = useState<TabKey>('tree');
   const [globalSearch, setGlobalSearch] = useState('');
@@ -82,7 +106,8 @@ export default function App() {
     }
   });
 
-  // Live local storage states
+  // Server SQLite synchronized states
+  const [roles, setRoles] = useState<RoleDefinition[]>([]);
   const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
   const [privateContact, setPrivateContact] = useState<UserPrivateContact | null>(null);
   const [members, setMembers] = useState<FamilyMember[]>([]);
@@ -92,77 +117,115 @@ export default function App() {
   const [albums, setAlbums] = useState<PhotoAlbum[]>([]);
   const [photos, setPhotos] = useState<GalleryPhoto[]>([]);
   const [events, setEvents] = useState<FamilyEvent[]>([]);
-  const [notificationsAll, setNotificationsAll] = useState<FamilyNotification[]>([]);
-  const [notificationsAdmin, setNotificationsAdmin] = useState<FamilyNotification[]>([]);
-  const [notificationsUser, setNotificationsUser] = useState<FamilyNotification[]>([]);
+  const [eventRsvps, setEventRsvps] = useState<EventRsvp[]>([]);
+  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
+  const [notifications, setNotifications] = useState<FamilyNotification[]>([]);
   const [securitySettings, setSecuritySettings] = useState<SecuritySettings | null>(null);
 
+  const dataVersionRef = useRef<number>(-1);
   const seenNotifIdsRef = useRef<Set<string>>(new Set());
 
-  // 1. Local Auth subscription
-  useEffect(() => {
-    const unsub = subscribeLocalAuth((u) => {
-      setUser(u);
-      if (u) {
-        setIsAdmin(isLocalAdmin(u.uid));
-      } else {
-        setIsAdmin(false);
-      }
-      setAuthReady(true);
-    });
-    return unsub;
+  const uid = user?.uid;
+  const currentRoleCode: AppRoleCode = user?.role ?? userProfile?.role ?? 'anggota';
+  const currentRoleLevel = user?.roleLevel ?? userProfile?.roleLevel ?? 10;
+  // Koordinator (50), Pengurus Inti (80), dan Super Admin (100) dapat mengakses kontrol pengurus
+  const isAdmin = currentRoleLevel >= 50;
+
+  const clearWorkspaceState = useCallback(() => {
+    setUser(null);
+    setRoles([]);
+    setUserProfile(null);
+    setPrivateContact(null);
+    setMembers([]);
+    setSelectedMember(null);
+    setRequests([]);
+    setBoardContacts([]);
+    setAllUsers([]);
+    setAlbums([]);
+    setPhotos([]);
+    setEvents([]);
+    setEventRsvps([]);
+    setChatMessages([]);
+    setNotifications([]);
+    setSecuritySettings(null);
+    dataVersionRef.current = -1;
+    seenNotifIdsRef.current.clear();
   }, []);
 
-  // 2. Real-time local DB listeners (synced across tabs via BroadcastChannel)
-  const uid = user?.uid;
+  const refreshState = useCallback(async () => {
+    try {
+      const snap = await fetchServerState();
+      dataVersionRef.current = snap.version;
+      setUser(snap.user);
+      setRoles(snap.roles);
+      setUserProfile(snap.userProfile);
+      setPrivateContact(snap.privateContact);
+      setSecuritySettings(snap.securitySettings);
+      setMembers(snap.members);
+      setSelectedMember((prev) =>
+        prev ? snap.members.find((m) => m.id === prev.id) || null : null
+      );
+      setBoardContacts(snap.boardContacts);
+      setAllUsers(snap.users);
+      setAlbums(snap.albums);
+      setPhotos(snap.photos);
+      setEvents(snap.events);
+      setEventRsvps(snap.eventRsvps);
+      setChatMessages(snap.chatMessages);
+      setRequests(snap.requests);
+      const sortedNotifs = [...snap.notifications].sort(
+        (a, b) => (b.createdAt?.toMillis?.() ?? 0) - (a.createdAt?.toMillis?.() ?? 0)
+      );
+      setNotifications(sortedNotifs);
+    } catch {
+      // Unauthorized errors are handled globally via setUnauthorizedHandler
+    }
+  }, []);
 
   useEffect(() => {
-    if (!authReady || !uid) return;
-
-    const unsub = subscribeLocalDb((snap) => {
-      const adminFlag = Boolean(snap.admins[uid]);
-      setIsAdmin(adminFlag);
-      setUserProfile(snap.users[uid] || null);
-      setPrivateContact(snap.userPrivateContacts[uid] || null);
-      setSecuritySettings(snap.settings.security || null);
-
-      const memberList = Object.values(snap.familyMembers);
-      setMembers(memberList);
-      setSelectedMember((prev) =>
-        prev ? memberList.find((m) => m.id === prev.id) || null : null
-      );
-
-      setBoardContacts(Object.values(snap.boardContacts));
-      setAllUsers(adminFlag ? Object.values(snap.users) : []);
-      setAlbums(Object.values(snap.albums));
-      setPhotos(Object.values(snap.photos));
-      setEvents(Object.values(snap.events));
-
-      const allReqs = Object.values(snap.memberRequests);
-      setRequests(adminFlag ? allReqs : allReqs.filter((r) => r.submittedBy === uid));
-
-      const allNotifs = Object.values(snap.notifications);
-      setNotificationsAll(allNotifs.filter((n) => n.targetScope === 'all'));
-      setNotificationsUser(
-        allNotifs.filter((n) => n.targetScope === 'user' && n.targetUid === uid)
-      );
-      setNotificationsAdmin(
-        adminFlag ? allNotifs.filter((n) => n.targetScope === 'admins') : []
-      );
+    setUnauthorizedHandler(() => {
+      clearWorkspaceState();
+      setAuthError('Sesi Anda telah berakhir. Silakan masuk kembali.');
     });
+    return () => setUnauthorizedHandler(null);
+  }, [clearWorkspaceState]);
 
-    return unsub;
-  }, [authReady, uid]);
+  // Initial hydrate & lightweight polling when tab is visible
+  useEffect(() => {
+    if (!uid) return;
+    refreshState();
 
-  const notifications = useMemo(() => {
-    const map = new Map<string, FamilyNotification>();
-    [...notificationsAll, ...notificationsUser, ...(isAdmin ? notificationsAdmin : [])].forEach((n) => {
-      map.set(n.id, n);
-    });
-    return Array.from(map.values()).sort(
-      (a, b) => (b.createdAt?.toMillis?.() ?? 0) - (a.createdAt?.toMillis?.() ?? 0)
-    );
-  }, [notificationsAll, notificationsUser, notificationsAdmin, isAdmin]);
+    const timer = window.setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
+      fetchDataVersion()
+        .then((nextVer) => {
+          if (nextVer !== dataVersionRef.current) {
+            refreshState();
+          }
+        })
+        .catch(() => {
+          // ignore transient poll failures
+        });
+    }, 10000);
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        fetchDataVersion()
+          .then((nextVer) => {
+            if (nextVer !== dataVersionRef.current) refreshState();
+          })
+          .catch(() => {
+            // ignore
+          });
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [uid, refreshState]);
 
   const unreadCount = useMemo(
     () => notifications.filter((n) => (n.createdAt?.toMillis?.() ?? 0) > lastReadNotifAt).length,
@@ -189,9 +252,10 @@ export default function App() {
     setAuthLoading(true);
     setAuthError(null);
     try {
-      await loginLocalAccount(payload);
+      const loggedIn = await loginAccount(payload);
+      setUser(loggedIn);
     } catch (err) {
-      setAuthError(err instanceof Error ? err.message : 'Gagal masuk ke akun lokal.');
+      setAuthError(err instanceof Error ? err.message : 'Gagal masuk ke akun.');
     } finally {
       setAuthLoading(false);
     }
@@ -205,7 +269,8 @@ export default function App() {
     setAuthLoading(true);
     setAuthError(null);
     try {
-      await registerLocalAccount(payload);
+      const created = await registerAccount(payload);
+      setUser(created);
     } catch (err) {
       setAuthError(err instanceof Error ? err.message : 'Gagal mendaftarkan akun baru.');
     } finally {
@@ -214,15 +279,10 @@ export default function App() {
   };
 
   const handleSignOut = async () => {
-    logoutLocalAccount();
-    setMembers([]);
-    setRequests([]);
-    setAlbums([]);
-    setPhotos([]);
-    setEvents([]);
-    setNotificationsAll([]);
-    setNotificationsAdmin([]);
-    setNotificationsUser([]);
+    await logoutAccount();
+    clearSessionToken();
+    clearWorkspaceState();
+    setAuthError(null);
   };
 
   const pushNotification = useCallback(
@@ -235,238 +295,45 @@ export default function App() {
       targetUid = ''
     ) => {
       if (!uid) return;
-      const id = sanitizeId('notif');
-      mutateLocalDb((draft) => {
-        draft.notifications[id] = {
-          id,
-          title: clip(title, FIELD_LIMITS.notificationTitle),
-          body: clip(body, FIELD_LIMITS.notificationBody),
-          type,
-          targetScope,
-          targetUid: targetScope === 'user' ? targetUid : '',
-          relatedTab,
-          createdBy: uid,
-          createdAt: createTimestamp(),
-        };
+      await pushNotificationApi({
+        title,
+        body,
+        type,
+        targetScope,
+        targetUid: targetScope === 'user' ? targetUid : '',
+        relatedTab,
       });
+      await refreshState();
     },
-    [uid]
+    [uid, refreshState]
   );
 
   const handleSeedDemo = async () => {
-    if (!uid || !isAdmin) return;
+    if (!uid || currentRoleLevel < 80) return;
     setSeeding(true);
     try {
       await seedFamilyDemoData(uid, userProfile?.displayName || user?.displayName || 'Pengurus');
+      await refreshState();
     } finally {
       setSeeding(false);
     }
   };
 
   const handleUpdateMember = async (id: string, patch: Partial<FamilyMember>) => {
-    const now = createTimestamp();
-    mutateLocalDb((draft) => {
-      const existing = draft.familyMembers[id];
-      if (!existing) return;
-      draft.familyMembers[id] = {
-        ...existing,
-        ...patch,
-        updatedAt: now,
-      };
-
-      // Keep spouseId strictly bidirectional when admin updates spouse link
-      if (isAdmin && patch.spouseId !== undefined && patch.spouseId !== existing.spouseId) {
-        if (existing.spouseId && draft.familyMembers[existing.spouseId]) {
-          draft.familyMembers[existing.spouseId] = {
-            ...draft.familyMembers[existing.spouseId],
-            spouseId: '',
-            updatedAt: now,
-          };
-        }
-        if (patch.spouseId && draft.familyMembers[patch.spouseId]) {
-          const newSpouse = draft.familyMembers[patch.spouseId];
-          if (
-            newSpouse.spouseId &&
-            newSpouse.spouseId !== id &&
-            draft.familyMembers[newSpouse.spouseId]
-          ) {
-            draft.familyMembers[newSpouse.spouseId] = {
-              ...draft.familyMembers[newSpouse.spouseId],
-              spouseId: '',
-              updatedAt: now,
-            };
-          }
-          draft.familyMembers[patch.spouseId] = {
-            ...draft.familyMembers[patch.spouseId],
-            spouseId: id,
-            updatedAt: now,
-          };
-        }
-      }
-    });
+    await updateMemberApi(id, patch);
+    await refreshState();
   };
 
   const handleDeleteMember = async (id: string) => {
-    if (!isAdmin) return;
-    const now = createTimestamp();
-    mutateLocalDb((draft) => {
-      const target = draft.familyMembers[id];
-      delete draft.familyMembers[id];
-
-      // Clear dangling spouseId & parentId references
-      Object.values(draft.familyMembers).forEach((m) => {
-        let changed = false;
-        const next = { ...m };
-        if (next.spouseId === id) {
-          next.spouseId = '';
-          changed = true;
-        }
-        if (next.parentId === id) {
-          next.parentId = '';
-          changed = true;
-        }
-        if (changed) {
-          next.updatedAt = now;
-          draft.familyMembers[m.id] = next;
-        }
-      });
-
-      if (target?.linkedUid && draft.users[target.linkedUid]) {
-        draft.users[target.linkedUid] = {
-          ...draft.users[target.linkedUid],
-          memberId: '',
-          updatedAt: now,
-        };
-      }
-    });
+    if (currentRoleLevel < 80) return;
+    await deleteMemberApi(id);
+    await refreshState();
   };
-
-  const collectGenerationShiftIds = useCallback(
-    (targetId: string): Map<string, number> => {
-      const byId = new Map(members.map((m) => [m.id, m]));
-      const childrenByParent = new Map<string, FamilyMember[]>();
-      members.forEach((m) => {
-        if (m.parentId) {
-          const list = childrenByParent.get(m.parentId) || [];
-          list.push(m);
-          childrenByParent.set(m.parentId, list);
-        }
-      });
-
-      const updates = new Map<string, number>();
-      const target = byId.get(targetId);
-      if (!target || target.generation !== 1) return updates;
-
-      const queue: string[] = [targetId];
-      const visited = new Set<string>();
-      while (queue.length > 0) {
-        const currentId = queue.shift()!;
-        if (visited.has(currentId)) continue;
-        visited.add(currentId);
-        const node = byId.get(currentId);
-        if (!node) continue;
-
-        const nextGen = Math.min(12, node.generation + 1);
-        if (nextGen !== node.generation) {
-          updates.set(node.id, nextGen);
-        }
-
-        // Shift spouse at the same level
-        if (node.spouseId && !visited.has(node.spouseId)) {
-          const spouse = byId.get(node.spouseId);
-          if (spouse && spouse.generation === node.generation) {
-            queue.push(spouse.id);
-          }
-        }
-
-        // Shift all children
-        const kids = childrenByParent.get(node.id) || [];
-        kids.forEach((kid) => {
-          if (!visited.has(kid.id)) queue.push(kid.id);
-        });
-      }
-      return updates;
-    },
-    [members]
-  );
 
   const handleDirectCreateMember = async (payload: DirectCreateMemberPayload) => {
     if (!uid || !isAdmin) return;
-    const newMemberId = sanitizeId('m');
-    const now = createTimestamp();
-    const parentId = payload.relationType === 'child' ? payload.parentId || payload.targetMemberId : '';
-    const spouseId = payload.relationType === 'spouse' ? payload.targetMemberId : '';
-
-    mutateLocalDb((draft) => {
-      draft.familyMembers[newMemberId] = {
-        id: newMemberId,
-        fullName: payload.fullName,
-        nickname: payload.nickname,
-        gender: payload.gender,
-        generation: payload.generation,
-        branch: payload.branch,
-        birthDate: payload.birthDate,
-        deathDate: payload.isAlive ? '' : payload.deathDate,
-        birthPlace: payload.birthPlace,
-        city: payload.city,
-        occupation: payload.occupation,
-        bio: payload.bio,
-        photoUrl: '',
-        anniversaryDate: payload.anniversaryDate,
-        parentId,
-        spouseId,
-        relationLabel:
-          payload.relationType === 'root'
-            ? 'Leluhur'
-            : payload.relationType === 'spouse'
-            ? 'Pasangan'
-            : payload.relationType === 'parent'
-            ? 'Orang Tua'
-            : 'Anak',
-        linkedUid: '',
-        isAlive: payload.isAlive,
-        boardRole: '',
-        createdBy: uid,
-        createdAt: now,
-        updatedAt: now,
-      };
-
-      if (payload.relationType === 'spouse' && payload.targetMemberId && draft.familyMembers[payload.targetMemberId]) {
-        draft.familyMembers[payload.targetMemberId] = {
-          ...draft.familyMembers[payload.targetMemberId],
-          spouseId: newMemberId,
-          updatedAt: now,
-        };
-      }
-
-      if (payload.relationType === 'parent' && payload.targetMemberId && draft.familyMembers[payload.targetMemberId]) {
-        const shiftUpdates = collectGenerationShiftIds(payload.targetMemberId);
-        const targetNextGen = shiftUpdates.get(payload.targetMemberId);
-        draft.familyMembers[payload.targetMemberId] = {
-          ...draft.familyMembers[payload.targetMemberId],
-          parentId: newMemberId,
-          ...(targetNextGen !== undefined ? { generation: targetNextGen } : {}),
-          updatedAt: now,
-        };
-
-        shiftUpdates.forEach((nextGen, mId) => {
-          if (mId === payload.targetMemberId || !draft.familyMembers[mId]) return;
-          draft.familyMembers[mId] = {
-            ...draft.familyMembers[mId],
-            generation: nextGen,
-            updatedAt: now,
-          };
-        });
-      }
-    });
-
-    await pushNotification(
-      'Anggota Baru Ditambahkan',
-      `${payload.fullName} telah ditambahkan langsung oleh pengurus ke pohon silsilah keluarga.`,
-      'approved',
-      'all',
-      'tree'
-    );
+    await createMemberApi({ ...payload });
+    await refreshState();
   };
 
   const handleSubmitMemberRequest = async (payload: {
@@ -491,205 +358,36 @@ export default function App() {
     verificationNote: string;
   }) => {
     if (!uid) return;
-    const id = sanitizeId('req');
-    const requesterName = clip(userProfile?.displayName || user?.displayName || 'Anggota', FIELD_LIMITS.displayName);
-    const now = createTimestamp();
-    mutateLocalDb((draft) => {
-      draft.memberRequests[id] = {
-        id,
-        submittedBy: uid,
-        submittedByName: requesterName,
-        ...payload,
-        status: 'pending',
-        reviewedBy: '',
-        reviewNote: '',
-        createdAt: now,
-        updatedAt: now,
-      };
-    });
-    await pushNotification(
-      'Pengajuan Anggota Baru',
-      `${requesterName} mengajukan ${payload.fullName} untuk diverifikasi pengurus.`,
-      'request',
-      'admins',
-      'board'
-    );
+    await submitMemberRequestApi({ ...payload });
+    await refreshState();
   };
 
   const handleReviewRequest = async (req: MemberRequest, decision: 'approved' | 'rejected', note: string) => {
     if (!uid || !isAdmin) return;
-    const now = createTimestamp();
-    mutateLocalDb((draft) => {
-      if (draft.memberRequests[req.id]) {
-        draft.memberRequests[req.id] = {
-          ...draft.memberRequests[req.id],
-          status: decision,
-          reviewedBy: uid,
-          reviewNote: clip(note, FIELD_LIMITS.reviewNote),
-          updatedAt: now,
-        };
-      }
-
-      if (decision === 'approved') {
-        const newMemberId = sanitizeId('m');
-        const parentId = req.relationType === 'child' ? req.targetMemberId : '';
-        const spouseId = req.relationType === 'spouse' ? req.targetMemberId : '';
-        const isAlive = req.isAlive ?? true;
-        draft.familyMembers[newMemberId] = {
-          id: newMemberId,
-          fullName: req.fullName,
-          nickname: req.nickname,
-          gender: req.gender,
-          generation: req.generation,
-          branch: req.branch,
-          birthDate: req.birthDate,
-          deathDate: isAlive ? '' : req.deathDate || '',
-          birthPlace: req.birthPlace,
-          city: req.city,
-          occupation: req.occupation,
-          bio: req.bio,
-          photoUrl: '',
-          anniversaryDate: req.anniversaryDate,
-          parentId,
-          spouseId,
-          relationLabel:
-            req.relationType === 'root'
-              ? 'Leluhur'
-              : req.relationType === 'spouse'
-              ? 'Pasangan'
-              : req.relationType === 'parent'
-              ? 'Orang Tua'
-              : 'Anak',
-          linkedUid: '',
-          isAlive,
-          boardRole: '',
-          createdBy: uid,
-          createdAt: now,
-          updatedAt: now,
-        };
-
-        if (req.relationType === 'spouse' && req.targetMemberId && draft.familyMembers[req.targetMemberId]) {
-          draft.familyMembers[req.targetMemberId] = {
-            ...draft.familyMembers[req.targetMemberId],
-            spouseId: newMemberId,
-            updatedAt: now,
-          };
-        }
-
-        if (req.relationType === 'parent' && req.targetMemberId && draft.familyMembers[req.targetMemberId]) {
-          const shiftUpdates = collectGenerationShiftIds(req.targetMemberId);
-          const targetNextGen = shiftUpdates.get(req.targetMemberId);
-          draft.familyMembers[req.targetMemberId] = {
-            ...draft.familyMembers[req.targetMemberId],
-            parentId: newMemberId,
-            ...(targetNextGen !== undefined ? { generation: targetNextGen } : {}),
-            updatedAt: now,
-          };
-
-          shiftUpdates.forEach((nextGen, mId) => {
-            if (mId === req.targetMemberId || !draft.familyMembers[mId]) return;
-            draft.familyMembers[mId] = {
-              ...draft.familyMembers[mId],
-              generation: nextGen,
-              updatedAt: now,
-            };
-          });
-        }
-      }
-    });
-
-    await pushNotification(
-      decision === 'approved' ? 'Pengajuan Anggota Disetujui' : 'Pengajuan Anggota Ditolak',
-      decision === 'approved'
-        ? `${req.fullName} telah resmi ditambahkan ke pohon silsilah keluarga.`
-        : `Pengajuan untuk ${req.fullName} ditolak. ${note || 'Hubungi pengurus untuk info lanjut.'}`,
-      decision,
-      'user',
-      decision === 'approved' ? 'tree' : 'board',
-      req.submittedBy
-    );
+    await reviewMemberRequestApi(req.id, decision, note);
+    await refreshState();
   };
 
   const handleResetMemberLogin = async (member: FamilyMember, revokeAdmin = false) => {
-    if (!uid || !isAdmin || !member.linkedUid) return;
-    const oldUid = member.linkedUid;
-    const now = createTimestamp();
-    mutateLocalDb((draft) => {
-      if (draft.familyMembers[member.id]) {
-        draft.familyMembers[member.id] = {
-          ...draft.familyMembers[member.id],
-          linkedUid: '',
-          updatedAt: now,
-        };
-      }
-      if (draft.users[oldUid]) {
-        draft.users[oldUid] = {
-          ...draft.users[oldUid],
-          memberId: '',
-          updatedAt: now,
-        };
-      }
-      if (revokeAdmin) {
-        delete draft.admins[oldUid];
-      }
-    });
-
-    await pushNotification(
-      'Reset Login Anggota',
-      `Tautan login lama untuk ${member.fullName} telah dilepas oleh pengurus${revokeAdmin ? ' beserta pencabutan akses pengurus' : ''}.`,
-      'announcement',
-      'admins',
-      'board'
-    );
+    if (!uid || currentRoleLevel < 80 || !member.linkedUid) return;
+    await resetMemberLoginApi(member.id, revokeAdmin);
+    await refreshState();
   };
 
   const handleRelinkMemberLogin = async (memberId: string, newUid: string) => {
-    if (!uid || !isAdmin || !newUid) return;
-    const targetMember = members.find((m) => m.id === memberId);
-    const oldUid = targetMember?.linkedUid || '';
-    const now = createTimestamp();
-    mutateLocalDb((draft) => {
-      if (oldUid && oldUid !== newUid && draft.users[oldUid]) {
-        draft.users[oldUid] = {
-          ...draft.users[oldUid],
-          memberId: '',
-          updatedAt: now,
-        };
-      }
-      if (draft.familyMembers[memberId]) {
-        draft.familyMembers[memberId] = {
-          ...draft.familyMembers[memberId],
-          linkedUid: newUid,
-          updatedAt: now,
-        };
-      }
-      if (draft.users[newUid]) {
-        draft.users[newUid] = {
-          ...draft.users[newUid],
-          memberId,
-          updatedAt: now,
-        };
-      }
-    });
-
-    if (targetMember) {
-      await pushNotification(
-        'Tautan Login Diperbarui',
-        `Profil ${targetMember.fullName} telah ditautkan ke akun baru.`,
-        'announcement',
-        'admins',
-        'board'
-      );
-    }
+    if (!uid || currentRoleLevel < 80 || !newUid) return;
+    await relinkMemberLoginApi(memberId, newUid);
+    await refreshState();
   };
 
   const handleLookupMemberEmail = async (targetUid: string): Promise<string> => {
     if (!isAdmin || !targetUid) return 'Tidak tersedia';
-    const data = readLocalDb().userPrivateContacts[targetUid];
-    if (data) {
+    try {
+      const data = await fetchUserPrivateContact(targetUid);
       return data.email || 'Email belum diisi pada profil anggota';
+    } catch {
+      return 'Data kontak privat belum tersedia untuk akun ini';
     }
-    return 'Data kontak privat belum tersedia untuk akun ini';
   };
 
   const handleSaveProfile = async (
@@ -697,31 +395,8 @@ export default function App() {
     contactPatch: Pick<UserPrivateContact, 'email' | 'phone' | 'whatsapp' | 'address' | 'emergencyContact'>
   ) => {
     if (!uid) return;
-    const now = createTimestamp();
-    mutateLocalDb((draft) => {
-      const existing = draft.users[uid] || {
-        uid,
-        displayName: user?.displayName || 'Anggota',
-        nickname: '',
-        photoUrl: '',
-        memberId: '',
-        city: '',
-        occupation: '',
-        bio: '',
-        createdAt: now,
-      };
-      draft.users[uid] = {
-        ...existing,
-        ...profilePatch,
-        updatedAt: now,
-      };
-      draft.userPrivateContacts[uid] = {
-        uid,
-        ...contactPatch,
-        email: contactPatch.email || clip(user?.email || '', FIELD_LIMITS.email),
-        updatedAt: now,
-      };
-    });
+    await saveOwnProfile(profilePatch, contactPatch);
+    await refreshState();
   };
 
   const handleCreateAlbum = async (payload: {
@@ -731,19 +406,8 @@ export default function App() {
     year: number;
   }) => {
     if (!uid) return;
-    const id = sanitizeId('alb');
-    const now = createTimestamp();
-    mutateLocalDb((draft) => {
-      draft.albums[id] = {
-        id,
-        ...payload,
-        visibility: 'family',
-        createdBy: uid,
-        createdByName: clip(userProfile?.displayName || user?.displayName || 'Anggota', FIELD_LIMITS.displayName),
-        createdAt: now,
-        updatedAt: now,
-      };
-    });
+    await createAlbumApi(payload);
+    await refreshState();
   };
 
   const handleAddPhoto = async (payload: {
@@ -754,31 +418,13 @@ export default function App() {
     takenDate: string;
   }) => {
     if (!uid) return;
-    const id = sanitizeId('ph');
-    const uploader = clip(userProfile?.displayName || user?.displayName || 'Anggota', FIELD_LIMITS.displayName);
-    mutateLocalDb((draft) => {
-      draft.photos[id] = {
-        id,
-        ...payload,
-        visibility: 'family',
-        uploaderId: uid,
-        uploaderName: uploader,
-        createdAt: createTimestamp(),
-      };
-    });
-    await pushNotification(
-      'Foto Kenangan Baru',
-      `${uploader} mengunggah foto "${payload.title}" ke galeri keluarga.`,
-      'photo',
-      'all',
-      'gallery'
-    );
+    await addPhotoApi(payload);
+    await refreshState();
   };
 
   const handleDeletePhoto = async (id: string) => {
-    mutateLocalDb((draft) => {
-      delete draft.photos[id];
-    });
+    await deletePhotoApi(id);
+    await refreshState();
   };
 
   const handleCreateEvent = async (payload: {
@@ -791,57 +437,52 @@ export default function App() {
     organizerName: string;
   }) => {
     if (!uid) return;
-    const id = sanitizeId('ev');
-    const now = createTimestamp();
-    mutateLocalDb((draft) => {
-      draft.events[id] = {
-        id,
-        ...payload,
-        createdBy: uid,
-        createdAt: now,
-        updatedAt: now,
-      };
-    });
-    await pushNotification(
-      `Acara Baru: ${payload.title}`,
-      `Dijadwalkan pada ${payload.date}${payload.location ? ` di ${payload.location}` : ''}.`,
-      'event',
-      'all',
-      'calendar'
-    );
+    await createEventApi(payload);
+    await refreshState();
   };
 
   const handleDeleteEvent = async (id: string) => {
-    mutateLocalDb((draft) => {
-      delete draft.events[id];
-      Object.keys(draft.eventRsvps).forEach((k) => {
-        if (k.startsWith(`${id}__`)) delete draft.eventRsvps[k];
-      });
-    });
+    await deleteEventApi(id);
+    await refreshState();
+  };
+
+  const handleSaveRsvp = async (
+    eventId: string,
+    payload: { status: RsvpStatus; guestCount: number; note: string }
+  ) => {
+    if (!uid) return;
+    await saveEventRsvpApi(eventId, payload);
+    await refreshState();
+  };
+
+  const handleSendMessage = async (payload: {
+    channel: ChatChannel;
+    ciphertext: string;
+    iv: string;
+    keyHint: string;
+  }) => {
+    if (!uid) return;
+    await sendChatMessageApi(payload);
+    await refreshState();
+  };
+
+  const handleDeleteMessage = async (id: string) => {
+    await deleteChatMessageApi(id);
+    await refreshState();
   };
 
   const handleSaveContact = async (
     payload: Omit<BoardContact, 'id' | 'visibility' | 'createdBy' | 'createdAt' | 'updatedAt'>
   ) => {
-    if (!uid || !isAdmin) return;
-    const id = sanitizeId('bc');
-    const now = createTimestamp();
-    mutateLocalDb((draft) => {
-      draft.boardContacts[id] = {
-        id,
-        ...payload,
-        visibility: 'family',
-        createdBy: uid,
-        createdAt: now,
-        updatedAt: now,
-      };
-    });
+    if (!uid || currentRoleLevel < 80) return;
+    await createBoardContactApi({ ...payload });
+    await refreshState();
   };
 
   const handleDeleteContact = async (id: string) => {
-    mutateLocalDb((draft) => {
-      delete draft.boardContacts[id];
-    });
+    if (currentRoleLevel < 80) return;
+    await deleteBoardContactApi(id);
+    await refreshState();
   };
 
   const handleUpdateSecuritySettings = async (payload: {
@@ -851,34 +492,44 @@ export default function App() {
     chatKeyHint: string;
     newVerificationCode?: string;
   }) => {
-    if (!uid || !isAdmin) return;
-    const nextHash = payload.newVerificationCode
-      ? await sha256Hex(payload.newVerificationCode)
-      : securitySettings?.codeHash || (await sha256Hex('194508'));
-    mutateLocalDb((draft) => {
-      draft.settings.security = {
-        codeHash: nextHash,
-        familyName: payload.familyName,
-        originCity: payload.originCity,
-        securityQuestion: payload.securityQuestion,
-        chatKeyHint: payload.chatKeyHint,
-        updatedBy: uid,
-        updatedAt: createTimestamp(),
-      };
-    });
+    if (!uid || currentRoleLevel < 100) return;
+    await updateSecuritySettingsApi(payload);
+    await refreshState();
   };
 
-  const handleAppointAdmin = async (targetUid: string, displayName: string, role: BoardRoleCode) => {
-    if (!uid || !isAdmin) return;
-    mutateLocalDb((draft) => {
-      draft.admins[targetUid] = {
-        uid: targetUid,
-        role,
-        displayName: clip(displayName, FIELD_LIMITS.displayName),
-        appointedBy: uid,
-        createdAt: createTimestamp(),
-      };
+  const handleUpdateUserRole = async (
+    targetUid: string,
+    payload: { role: AppRoleCode; boardRoleTitle: string; managedBranch: string; isActive?: boolean }
+  ) => {
+    if (!uid || currentRoleLevel < 80) return;
+    await updateUserRole(targetUid, payload);
+    await refreshState();
+  };
+
+  const handleResetUserPassword = async (targetUid: string, newPassword: string) => {
+    if (!uid || currentRoleLevel < 100) return;
+    await resetUserPassword(targetUid, newPassword);
+  };
+
+  const handleAppointAdmin = async (targetUid: string, _displayName: string, role: BoardRoleCode) => {
+    if (!uid || currentRoleLevel < 80) return;
+    const mappedRole: AppRoleCode = role === 'koordinator' ? 'koordinator' : 'admin';
+    const titleMap: Record<BoardRoleCode, string> = {
+      ketua: 'Ketua',
+      wakil: 'Wakil Ketua',
+      sekretaris: 'Sekretaris',
+      bendahara: 'Bendahara',
+      koordinator: 'Koordinator Cabang',
+      arsiparis: 'Arsiparis',
+    };
+    const existingUser = allUsers.find((u) => u.uid === targetUid);
+    await updateUserRole(targetUid, {
+      role: mappedRole,
+      boardRoleTitle: titleMap[role] || role,
+      managedBranch: existingUser?.managedBranch || '',
+      isActive: true,
     });
+    await refreshState();
   };
 
   const handleMarkAllRead = () => {
@@ -890,14 +541,6 @@ export default function App() {
       // ignore
     }
   };
-
-  if (!authReady) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-[#F6F5F0] text-sm text-[#526058]">
-        Menyiapkan aplikasi Sanak...
-      </div>
-    );
-  }
 
   if (!user) {
     return (
@@ -1027,9 +670,8 @@ export default function App() {
 
             <div className="flex items-center gap-3 text-xs text-[#526058]">
               <PWAInstallButton compact />
-              <span className="hidden sm:inline truncate max-w-[200px]">
-                {userProfile?.displayName || user.displayName}
-                {isAdmin ? ' · Pengurus' : ''}
+              <span className="hidden sm:inline truncate max-w-[260px]">
+                {userProfile?.displayName || user.displayName} · {getRoleLabel(currentRoleCode)}
               </span>
             </div>
           </div>
@@ -1090,12 +732,14 @@ export default function App() {
           {activeTab === 'calendar' && (
             <CalendarView
               events={events}
+              eventRsvps={eventRsvps}
               members={members}
               currentUid={user.uid}
               currentUserName={userProfile?.displayName || user.displayName || 'Anggota'}
               isAdmin={isAdmin}
               onCreateEvent={handleCreateEvent}
               onDeleteEvent={handleDeleteEvent}
+              onSaveRsvp={handleSaveRsvp}
               onSendWish={(prefill) => {
                 setChatPrefill(prefill);
                 setActiveTab('chat');
@@ -1105,12 +749,15 @@ export default function App() {
 
           {activeTab === 'chat' && (
             <ChatView
+              chatMessages={chatMessages}
               currentUid={user.uid}
               currentUserName={userProfile?.displayName || user.displayName || 'Anggota'}
               isAdmin={isAdmin}
               securitySettings={securitySettings}
               prefillMessage={chatPrefill}
               onClearPrefill={() => setChatPrefill('')}
+              onSendMessage={handleSendMessage}
+              onDeleteMessage={handleDeleteMessage}
             />
           )}
 
@@ -1120,6 +767,10 @@ export default function App() {
               requests={requests}
               members={members}
               users={allUsers}
+              roles={roles}
+              currentUid={user.uid}
+              currentRoleLevel={currentRoleLevel}
+              currentRoleCode={currentRoleCode}
               securitySettings={securitySettings}
               isAdmin={isAdmin}
               onSaveContact={handleSaveContact}
@@ -1127,6 +778,8 @@ export default function App() {
               onReviewRequest={handleReviewRequest}
               onUpdateSecuritySettings={handleUpdateSecuritySettings}
               onAppointAdmin={handleAppointAdmin}
+              onUpdateUserRole={handleUpdateUserRole}
+              onResetUserPassword={handleResetUserPassword}
               onOpenAddMember={() => {
                 setRequestTarget(null);
                 setRequestDefaultRelation(members.length === 0 ? 'root' : 'child');

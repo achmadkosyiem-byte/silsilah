@@ -17,14 +17,21 @@ import {
   X,
 } from 'lucide-react';
 import type {
+  AppRoleCode,
   BoardContact,
   BoardRoleCode,
   FamilyMember,
   MemberRequest,
+  RoleDefinition,
   SecuritySettings,
   UserProfile,
 } from '../types';
-import { exportAllFamilyDataJSON, importFamilyDataJSON } from '../lib/localStore';
+import {
+  exportDatabaseBackupApi,
+  getRoleBadgeClass,
+  getRoleLabel,
+  importDatabaseBackupApi,
+} from '../lib/apiClient';
 import { DEMO_CHAT_PASSPHRASE, DEMO_VERIFICATION_CODE } from '../lib/seedData';
 import { cleanWhatsappNumber, clip, FIELD_LIMITS } from '../lib/validation';
 import { GitHubUpdatePanel } from './GitHubUpdatePanel';
@@ -34,6 +41,10 @@ interface BoardAdminViewProps {
   requests: MemberRequest[];
   members: FamilyMember[];
   users: UserProfile[];
+  roles: RoleDefinition[];
+  currentUid: string;
+  currentRoleLevel: number;
+  currentRoleCode: AppRoleCode;
   securitySettings: SecuritySettings | null;
   isAdmin: boolean;
   onSaveContact: (payload: Omit<BoardContact, 'id' | 'visibility' | 'createdBy' | 'createdAt' | 'updatedAt'>) => Promise<void>;
@@ -47,6 +58,11 @@ interface BoardAdminViewProps {
     newVerificationCode?: string;
   }) => Promise<void>;
   onAppointAdmin: (uid: string, displayName: string, role: BoardRoleCode) => Promise<void>;
+  onUpdateUserRole: (
+    uid: string,
+    payload: { role: AppRoleCode; boardRoleTitle: string; managedBranch: string; isActive?: boolean }
+  ) => Promise<void>;
+  onResetUserPassword: (uid: string, newPassword: string) => Promise<void>;
   onOpenAddMember: () => void;
   onResetMemberLogin: (member: FamilyMember, revokeAdmin?: boolean) => Promise<void>;
   onRelinkMemberLogin: (memberId: string, newUid: string) => Promise<void>;
@@ -61,6 +77,10 @@ export const BoardAdminView: React.FC<BoardAdminViewProps> = ({
   requests,
   members,
   users,
+  roles,
+  currentUid,
+  currentRoleLevel,
+  currentRoleCode,
   securitySettings,
   isAdmin,
   onSaveContact,
@@ -68,6 +88,8 @@ export const BoardAdminView: React.FC<BoardAdminViewProps> = ({
   onReviewRequest,
   onUpdateSecuritySettings,
   onAppointAdmin,
+  onUpdateUserRole,
+  onResetUserPassword,
   onOpenAddMember,
   onResetMemberLogin,
   onRelinkMemberLogin,
@@ -76,7 +98,17 @@ export const BoardAdminView: React.FC<BoardAdminViewProps> = ({
   onSeedDemo,
   seeding,
 }) => {
-  const [subTab, setSubTab] = useState<'structure' | 'approvals' | 'security' | 'updates'>('structure');
+  const [subTab, setSubTab] = useState<'structure' | 'approvals' | 'roles' | 'security' | 'updates'>('structure');
+  const isSuperAdmin = currentRoleCode === 'super_admin' || currentRoleLevel >= 100;
+  const isCoreAdmin = currentRoleLevel >= 80;
+  const [roleDrafts, setRoleDrafts] = useState<
+    Record<string, { role: AppRoleCode; boardRoleTitle: string; managedBranch: string; isActive: boolean }>
+  >({});
+  const [roleFeedback, setRoleFeedback] = useState<string | null>(null);
+  const [roleError, setRoleError] = useState<string | null>(null);
+  const [savingRoleUid, setSavingRoleUid] = useState<string | null>(null);
+  const [pwResetUid, setPwResetUid] = useState<string | null>(null);
+  const [pwResetValue, setPwResetValue] = useState('');
   const [showContactModal, setShowContactModal] = useState(false);
   const [contactForm, setContactForm] = useState({
     memberId: '',
@@ -184,11 +216,11 @@ export const BoardAdminView: React.FC<BoardAdminViewProps> = ({
     setSecSaved(true);
   };
 
-  const handleExportJson = () => {
+  const handleExportJson = async () => {
     setBackupError(null);
     setBackupMessage(null);
     try {
-      const { json, filename } = exportAllFamilyDataJSON();
+      const { json, filename } = await exportDatabaseBackupApi();
       const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
@@ -198,9 +230,9 @@ export const BoardAdminView: React.FC<BoardAdminViewProps> = ({
       a.click();
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
-      setBackupMessage(`File cadangan berhasil diunduh: ${filename}`);
+      setBackupMessage(`Cadangan database SQLite berhasil diunduh: ${filename}`);
     } catch (err) {
-      setBackupError(err instanceof Error ? err.message : 'Gagal mengekspor cadangan data.');
+      setBackupError(err instanceof Error ? err.message : 'Gagal mengekspor cadangan database.');
     }
   };
 
@@ -211,9 +243,9 @@ export const BoardAdminView: React.FC<BoardAdminViewProps> = ({
     setBackupMessage(null);
     try {
       const text = await file.text();
-      const counts = importFamilyDataJSON(text, importMode);
+      const counts = await importDatabaseBackupApi(text, importMode);
       setBackupMessage(
-        `Berhasil memuat data: ${counts.members} anggota, ${counts.albums} album, ${counts.photos} foto, ${counts.events} acara.`
+        `Berhasil dipulihkan ke SQLite: ${counts.members} anggota, ${counts.albums} album, ${counts.photos} foto, ${counts.events} acara.`
       );
     } catch (err) {
       setBackupError(err instanceof Error ? err.message : 'Gagal mengimpor file JSON.');
@@ -257,13 +289,24 @@ export const BoardAdminView: React.FC<BoardAdminViewProps> = ({
             <>
               <button
                 type="button"
-                onClick={() => setSubTab('security')}
+                onClick={() => setSubTab('roles')}
                 className={`min-h-[36px] rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer ${
-                  subTab === 'security' ? 'bg-white text-[#17211C] shadow-xs' : 'text-[#526058]'
+                  subTab === 'roles' ? 'bg-white text-[#17211C] shadow-xs' : 'text-[#526058]'
                 }`}
               >
-                Keamanan &amp; Cadangan
+                Role &amp; Hirarki
               </button>
+              {isCoreAdmin && (
+                <button
+                  type="button"
+                  onClick={() => setSubTab('security')}
+                  className={`min-h-[36px] rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer ${
+                    subTab === 'security' ? 'bg-white text-[#17211C] shadow-xs' : 'text-[#526058]'
+                  }`}
+                >
+                  Keamanan &amp; Cadangan
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setSubTab('updates')}
@@ -508,8 +551,258 @@ export const BoardAdminView: React.FC<BoardAdminViewProps> = ({
         </div>
       )}
 
+      {/* Sub-tab: Role & Hierarchy Management (SQLite RBAC) */}
+      {subTab === 'roles' && isAdmin && (
+        <div className="space-y-6">
+          {/* Role Hierarchy Tiers */}
+          <div className="rounded-2xl border border-[#E2DED4] bg-white p-6 space-y-4">
+            <div>
+              <h2 className="font-display text-xl font-semibold text-[#17211C]">
+                Hirarki Role &amp; Hak Akses (SQLite)
+              </h2>
+              <p className="mt-1 text-xs text-[#526058]">
+                Setiap akun terdaftar memiliki tingkat kewenangan berjenjang yang divalidasi langsung oleh server database.
+              </p>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3.5">
+              {roles.map((r) => (
+                <div
+                  key={r.code}
+                  className="rounded-xl border border-[#E2DED4] bg-[#FBFAF7] p-4 flex flex-col justify-between gap-3"
+                >
+                  <div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className={`inline-flex rounded-md border px-2 py-0.5 text-[11px] font-semibold ${getRoleBadgeClass(r.code)}`}>
+                        {r.name}
+                      </span>
+                      <span className="text-[11px] font-mono text-[#526058]">
+                        Lv {r.level}
+                      </span>
+                    </div>
+                    <p className="mt-2.5 text-xs text-[#526058] leading-relaxed">
+                      {r.description}
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap gap-1 pt-2 border-t border-[#EFECE4] text-[10px] font-medium text-[#17211C]">
+                    {r.canManageRoles && <span className="rounded bg-[#E7EFEA] px-1.5 py-0.5 text-[#1B4332]">Atur Role</span>}
+                    {r.canManageAllMembers && <span className="rounded bg-[#E7EFEA] px-1.5 py-0.5 text-[#1B4332]">Kelola Semua</span>}
+                    {r.canApproveRequests && <span className="rounded bg-[#F5EFE4] px-1.5 py-0.5 text-[#7A511D]">Verifikasi</span>}
+                    {r.canManageSettings && <span className="rounded bg-[#F5EFE4] px-1.5 py-0.5 text-[#7A511D]">Keamanan</span>}
+                    {r.canModerateContent && <span className="rounded bg-slate-100 px-1.5 py-0.5 text-slate-700">Moderasi</span>}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* Account Role Assignment Table */}
+          <div className="rounded-2xl border border-[#E2DED4] bg-white overflow-hidden">
+            <div className="border-b border-[#EFECE4] px-6 py-4 flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="text-base font-semibold text-[#17211C]">
+                  Daftar Akun &amp; Penetapan Hirarki ({users.length} akun)
+                </h3>
+                <p className="text-xs text-[#526058]">
+                  Role Anda saat ini: <strong>{getRoleLabel(currentRoleCode)} (Lv {currentRoleLevel})</strong>
+                </p>
+              </div>
+            </div>
+
+            {roleFeedback && (
+              <p className="mx-6 mt-4 rounded-lg border border-[#1B4332]/20 bg-[#E7EFEA]/60 px-3 py-2 text-xs font-medium text-[#1B4332]">
+                {roleFeedback}
+              </p>
+            )}
+            {roleError && (
+              <p role="alert" className="mx-6 mt-4 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700">
+                {roleError}
+              </p>
+            )}
+
+            <div className="divide-y divide-[#EFECE4]">
+              {users.map((u) => {
+                const draft = roleDrafts[u.uid] || {
+                  role: (u.role || 'anggota') as AppRoleCode,
+                  boardRoleTitle: u.boardRoleTitle || '',
+                  managedBranch: u.managedBranch || '',
+                  isActive: u.isActive !== false,
+                };
+                const targetLevel = u.roleLevel ?? 10;
+                const canEditTarget =
+                  isCoreAdmin && (isSuperAdmin || targetLevel < currentRoleLevel);
+                const allowedRoleOptions = roles.filter(
+                  (r) => isSuperAdmin || r.level < currentRoleLevel
+                );
+
+                return (
+                  <div key={u.uid} className="p-5 space-y-3">
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <p className="font-display text-base font-semibold text-[#17211C]">
+                            {u.displayName}
+                          </p>
+                          <span className={`inline-flex rounded-md border px-2 py-0.5 text-[10px] font-semibold ${getRoleBadgeClass(u.role)}`}>
+                            {getRoleLabel(u.role)} · Lv {targetLevel}
+                          </span>
+                          {u.uid === currentUid && (
+                            <span className="text-[11px] text-[#8E6429] font-medium">(Akun Anda)</span>
+                          )}
+                          {u.isActive === false && (
+                            <span className="text-[11px] text-red-700 font-medium">(Nonaktif)</span>
+                          )}
+                        </div>
+                        <p className="mt-0.5 text-xs text-[#526058]">
+                          {u.boardRoleTitle || 'Tanpa jabatan struktural'}
+                          {u.managedBranch ? ` · Cabang: ${u.managedBranch}` : ''}
+                          {u.city ? ` · ${u.city}` : ''}
+                        </p>
+                      </div>
+
+                      {isSuperAdmin && u.uid !== currentUid && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPwResetUid(pwResetUid === u.uid ? null : u.uid);
+                            setPwResetValue('');
+                          }}
+                          className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[#E2DED4] bg-white px-3 py-1.5 text-xs font-medium text-[#526058] hover:text-[#17211C] cursor-pointer"
+                        >
+                          <KeyRound className="h-3.5 w-3.5" />
+                          <span>Reset Sandi</span>
+                        </button>
+                      )}
+                    </div>
+
+                    {canEditTarget && (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2.5 pt-1 items-end">
+                        <label className="lg:col-span-3 block">
+                          <span className="text-[11px] text-[#526058]">Tingkat Role</span>
+                          <select
+                            value={draft.role}
+                            onChange={(e) =>
+                              setRoleDrafts((prev) => ({
+                                ...prev,
+                                [u.uid]: { ...draft, role: e.target.value as AppRoleCode },
+                              }))
+                            }
+                            className="mt-1 w-full min-h-[38px] rounded-lg border border-[#E2DED4] bg-white px-2.5 py-1.5 text-xs"
+                          >
+                            {allowedRoleOptions.map((r) => (
+                              <option key={r.code} value={r.code}>
+                                {r.name} (Lv {r.level})
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        <label className="lg:col-span-3 block">
+                          <span className="text-[11px] text-[#526058]">Jabatan Hirarki</span>
+                          <input
+                            value={draft.boardRoleTitle}
+                            onChange={(e) =>
+                              setRoleDrafts((prev) => ({
+                                ...prev,
+                                [u.uid]: { ...draft, boardRoleTitle: e.target.value },
+                              }))
+                            }
+                            placeholder="Ketua / Sekretaris / Koordinator"
+                            className="mt-1 w-full min-h-[38px] rounded-lg border border-[#E2DED4] bg-white px-2.5 py-1.5 text-xs"
+                          />
+                        </label>
+                        <label className="lg:col-span-3 block">
+                          <span className="text-[11px] text-[#526058]">Cabang Dikelola</span>
+                          <input
+                            value={draft.managedBranch}
+                            onChange={(e) =>
+                              setRoleDrafts((prev) => ({
+                                ...prev,
+                                [u.uid]: { ...draft, managedBranch: e.target.value },
+                              }))
+                            }
+                            placeholder="Semua / Cabang Timur"
+                            className="mt-1 w-full min-h-[38px] rounded-lg border border-[#E2DED4] bg-white px-2.5 py-1.5 text-xs"
+                          />
+                        </label>
+                        <div className="lg:col-span-3 flex items-center gap-2">
+                          <label className="inline-flex items-center gap-1.5 text-xs text-[#526058] cursor-pointer whitespace-nowrap">
+                            <input
+                              type="checkbox"
+                              checked={draft.isActive}
+                              onChange={(e) =>
+                                setRoleDrafts((prev) => ({
+                                  ...prev,
+                                  [u.uid]: { ...draft, isActive: e.target.checked },
+                                }))
+                              }
+                              className="h-4 w-4 rounded border-[#E2DED4] text-[#1B4332]"
+                            />
+                            <span>Aktif</span>
+                          </label>
+                          <button
+                            type="button"
+                            disabled={savingRoleUid === u.uid}
+                            onClick={async () => {
+                              setRoleError(null);
+                              setRoleFeedback(null);
+                              setSavingRoleUid(u.uid);
+                              try {
+                                await onUpdateUserRole(u.uid, draft);
+                                setRoleFeedback(`Role & hirarki untuk ${u.displayName} berhasil disimpan ke SQLite.`);
+                              } catch (err) {
+                                setRoleError(err instanceof Error ? err.message : 'Gagal memperbarui role.');
+                              } finally {
+                                setSavingRoleUid(null);
+                              }
+                            }}
+                            className="flex-1 min-h-[38px] rounded-lg bg-[#1B4332] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#143326] disabled:opacity-50 cursor-pointer"
+                          >
+                            {savingRoleUid === u.uid ? 'Menyimpan...' : 'Simpan'}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    {pwResetUid === u.uid && isSuperAdmin && (
+                      <div className="flex flex-wrap items-center gap-2 rounded-lg bg-[#F6F5F0] p-3">
+                        <input
+                          type="password"
+                          minLength={6}
+                          value={pwResetValue}
+                          onChange={(e) => setPwResetValue(e.target.value)}
+                          placeholder="Kata sandi baru (minimal 6 karakter)"
+                          className="flex-1 min-w-[200px] min-h-[38px] rounded-lg border border-[#E2DED4] bg-white px-3 py-1.5 text-xs"
+                        />
+                        <button
+                          type="button"
+                          disabled={pwResetValue.length < 6}
+                          onClick={async () => {
+                            setRoleError(null);
+                            setRoleFeedback(null);
+                            try {
+                              await onResetUserPassword(u.uid, pwResetValue);
+                              setPwResetUid(null);
+                              setPwResetValue('');
+                              setRoleFeedback(`Kata sandi ${u.displayName} berhasil direset.`);
+                            } catch (err) {
+                              setRoleError(err instanceof Error ? err.message : 'Gagal mereset kata sandi.');
+                            }
+                          }}
+                          className="min-h-[38px] rounded-lg bg-[#8E6429] px-4 py-1.5 text-xs font-medium text-white disabled:opacity-50 cursor-pointer"
+                        >
+                          Terapkan Sandi Baru
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Sub-tab 3: Security Settings, Login Reset & Admin Appointment */}
-      {subTab === 'security' && isAdmin && (
+      {subTab === 'security' && isCoreAdmin && (
         <div className="space-y-6">
           {/* Akses & Reset Login Anggota */}
           <div className="rounded-2xl border border-[#E2DED4] bg-white p-6 space-y-4">
@@ -722,10 +1015,10 @@ export const BoardAdminView: React.FC<BoardAdminViewProps> = ({
             <div>
               <h2 className="font-display text-xl font-semibold text-[#17211C] flex items-center gap-2">
                 <Database className="h-5 w-5 text-[#1B4332]" />
-                <span>Cadangan &amp; Pindah Perangkat (JSON)</span>
+                <span>Cadangan Database SQLite (Ekspor / Impor JSON)</span>
               </h2>
               <p className="mt-1 text-xs text-[#526058] max-w-2xl leading-relaxed">
-                Karena aplikasi berjalan tanpa Firebase, seluruh data disimpan di browser perangkat ini. Unduh file cadangan <strong>.json</strong> secara berkala untuk menyimpan arsip atau memindahkan pohon silsilah, foto, dan acara ke perangkat lain.
+                Seluruh data keluarga tersimpan aman di database <strong>SQLite</strong> pada server. Unduh file cadangan <strong>.json</strong> secara berkala untuk arsip atau migrasi antar server.
               </p>
             </div>
 

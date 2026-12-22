@@ -10,7 +10,7 @@ import {
 } from 'lucide-react';
 import type { GalleryPhoto, PhotoAlbum } from '../types';
 import { formatDateID } from '../lib/dates';
-import { compressImageToDataUrl } from '../lib/localStore';
+import { compressImageToDataUrl } from '../lib/apiClient';
 import { clip, FIELD_LIMITS, isValidUrlOrLocalPath } from '../lib/validation';
 import { SafeImage } from './SafeImage';
 

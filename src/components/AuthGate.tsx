@@ -1,6 +1,6 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { CalendarDays, Eye, EyeOff, Lock, ShieldCheck, Trees } from 'lucide-react';
-import { hasAnyLocalAccount } from '../lib/localStore';
+import { fetchAuthStatus } from '../lib/apiClient';
 import { ASSETS } from '../lib/seedData';
 import { PWAInstallButton } from './PWAControls';
 import { SafeImage } from './SafeImage';
@@ -20,8 +20,24 @@ export const AuthGate: React.FC<AuthGateProps> = ({
   error,
   onClearError,
 }) => {
-  const hasAccounts = hasAnyLocalAccount();
-  const [mode, setMode] = useState<'login' | 'register'>(hasAccounts ? 'login' : 'register');
+  const [hasAccounts, setHasAccounts] = useState(true);
+  const [mode, setMode] = useState<'login' | 'register'>('login');
+
+  useEffect(() => {
+    let active = true;
+    fetchAuthStatus()
+      .then((res) => {
+        if (!active) return;
+        setHasAccounts(res.hasUsers);
+        if (!res.hasUsers) setMode('register');
+      })
+      .catch(() => {
+        // default to login form
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
   const [displayName, setDisplayName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -84,16 +100,16 @@ export const AuthGate: React.FC<AuthGateProps> = ({
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-stretch">
             <div className="lg:col-span-6 flex flex-col justify-center">
               <p className="text-xs font-medium text-[#8E6429]">
-                Arsip Silsilah Digital · Tanpa Firebase · Siap Offline (PWA)
+                Arsip Silsilah Digital · Database SQLite · Role &amp; Hirarki
               </p>
               <h1 className="mt-3 font-display text-3xl sm:text-5xl font-semibold leading-[1.1] tracking-tight text-[#17211C]">
                 Merawat ikatan keluarga lintas generasi dalam satu ruang pribadi.
               </h1>
               <p className="mt-4 text-sm sm:text-base leading-relaxed text-[#526058] max-w-xl">
-                Seluruh data keluarga disimpan mandiri di perangkat Anda tanpa bergantung pada server luar. Cadangkan atau pindahkan data kapan saja melalui menu Ekspor/Impor JSON.
+                Dilengkapi database server mandiri dengan hirarki peran (Super Admin, Pengurus Inti, Koordinator Cabang, Anggota) serta sinkronisasi antar perangkat tanpa Firebase.
               </p>
 
-              {/* Local Email + Password Auth Card */}
+              {/* Server Auth Card */}
               <div
                 id="form-akses"
                 className="mt-7 w-full max-w-md rounded-2xl border border-[#E2DED4] bg-white p-5 sm:p-6 shadow-xs"
@@ -121,7 +137,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
 
                 {mode === 'register' && !hasAccounts && (
                   <p className="mb-4 rounded-lg border border-[#1B4332]/20 bg-[#E7EFEA]/60 px-3 py-2 text-xs text-[#1B4332] leading-relaxed">
-                    Akun pertama yang didaftarkan otomatis menjadi <strong>Pengurus Keluarga</strong>.
+                    Database belum memiliki akun. Akun pertama yang didaftarkan otomatis menjadi <strong>Super Admin</strong> (otoritas tertinggi).
                   </p>
                 )}
 

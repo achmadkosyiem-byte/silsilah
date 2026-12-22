@@ -19,11 +19,11 @@ import {
   formatMonthYearID,
   getTodayISO,
 } from '../lib/dates';
-import { createTimestamp, mutateLocalDb, subscribeLocalDb } from '../lib/localStore';
 import { clip, FIELD_LIMITS } from '../lib/validation';
 
 interface CalendarViewProps {
   events: FamilyEvent[];
+  eventRsvps: EventRsvp[];
   members: FamilyMember[];
   currentUid: string;
   currentUserName: string;
@@ -38,6 +38,7 @@ interface CalendarViewProps {
     organizerName: string;
   }) => Promise<void>;
   onDeleteEvent: (id: string) => Promise<void>;
+  onSaveRsvp: (eventId: string, payload: { status: RsvpStatus; guestCount: number; note: string }) => Promise<void>;
   onSendWish: (prefill: string) => void;
 }
 
@@ -53,12 +54,14 @@ const WEEKDAYS = ['Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab', 'Min'];
 
 export const CalendarView: React.FC<CalendarViewProps> = ({
   events,
+  eventRsvps,
   members,
   currentUid,
   currentUserName,
   isAdmin,
   onCreateEvent,
   onDeleteEvent,
+  onSaveRsvp,
   onSendWish,
 }) => {
   const now = new Date();
@@ -132,44 +135,30 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
 
   useEffect(() => {
     if (!selectedEvent) return;
-    setLoadingRsvp(true);
-    const unsub = subscribeLocalDb((snap) => {
-      const list = Object.values(snap.eventRsvps).filter(
-        (r) => r.eventId === selectedEvent.id
-      );
-      setRsvps(list);
-      const mine = list.find((r) => r.uid === currentUid);
-      if (mine) {
-        setRsvpStatus(mine.status);
-        setGuestCount(mine.guestCount);
-        setRsvpNote(mine.note);
-      } else {
-        setRsvpStatus('hadir');
-        setGuestCount(1);
-        setRsvpNote('');
-      }
-      setLoadingRsvp(false);
-    });
-    return unsub;
-  }, [selectedEvent, currentUid]);
+    setLoadingRsvp(false);
+    const list = eventRsvps.filter((r) => r.eventId === selectedEvent.id);
+    setRsvps(list);
+    const mine = list.find((r) => r.uid === currentUid);
+    if (mine) {
+      setRsvpStatus(mine.status);
+      setGuestCount(mine.guestCount);
+      setRsvpNote(mine.note);
+    } else {
+      setRsvpStatus('hadir');
+      setGuestCount(1);
+      setRsvpNote('');
+    }
+  }, [selectedEvent, eventRsvps, currentUid]);
 
   const handleSaveRsvp = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedEvent) return;
     setSavingRsvp(true);
     try {
-      const key = `${selectedEvent.id}__${currentUid}`;
-      const payload: EventRsvp = {
-        uid: currentUid,
-        eventId: selectedEvent.id,
-        userName: clip(currentUserName || 'Anggota', FIELD_LIMITS.displayName),
+      await onSaveRsvp(selectedEvent.id, {
         status: rsvpStatus,
         guestCount: Math.min(10, Math.max(1, Number(guestCount) || 1)),
         note: clip(rsvpNote, FIELD_LIMITS.rsvpNote),
-        updatedAt: createTimestamp(),
-      };
-      mutateLocalDb((draft) => {
-        draft.eventRsvps[key] = payload;
       });
     } finally {
       setSavingRsvp(false);

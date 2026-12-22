@@ -1,6 +1,18 @@
 <IfModule mod_rewrite.c>
   RewriteEngine On
   RewriteBase /
+
+  # Teruskan header Authorization ke PHP
+  RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
+
+  # Blokir akses langsung ke database SQLite
+  RewriteRule ^api/data/ - [F,L]
+  RewriteRule \.(db|sqlite|sqlite3|wal|shm)$ - [F,L,NC]
+
+  # Arahkan seluruh /api/* ke /api/index.php
+  RewriteRule ^api/(.*)$ /api/index.php [QSA,L]
+
+  # SPA Fallback React
   RewriteRule ^index\.html$ - [L]
   RewriteCond %{REQUEST_FILENAME} !-f
   RewriteCond %{REQUEST_FILENAME} !-d

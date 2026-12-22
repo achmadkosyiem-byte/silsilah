@@ -1,7 +1,5 @@
-import { sha256Hex } from './crypto';
 import { formatOffsetISO } from './dates';
-import { createTimestamp, mutateLocalDb } from './localStore';
-import type { EventCategory, Gender } from '../types';
+import { seedDemoApi } from './apiClient';
 
 export const DEMO_VERIFICATION_CODE = '194508';
 export const DEMO_CHAT_PASSPHRASE = 'joglo1945';
@@ -14,14 +12,11 @@ export const ASSETS = {
   crestIcon: '/src/assets/images/family_crest_icon_1797818240529.jpg',
 };
 
-export async function seedFamilyDemoData(adminUid: string, adminName: string): Promise<void> {
-  const codeHash = await sha256Hex(DEMO_VERIFICATION_CODE);
-  const now = createTimestamp();
+export async function seedFamilyDemoData(adminUid: string, _adminName: string): Promise<void> {
 
   const tomorrow = formatOffsetISO(1);
   const nextWeek = formatOffsetISO(7);
   const inThreeWeeks = formatOffsetISO(21);
-  const inFourDays = formatOffsetISO(4);
 
   const bdaySoon = (() => {
     const d = new Date();
@@ -439,78 +434,11 @@ export async function seedFamilyDemoData(adminUid: string, adminName: string): P
     },
   ];
 
-  mutateLocalDb((draft) => {
-    draft.settings.security = {
-      codeHash,
-      securityQuestion: 'Di kota mana rumah joglo leluhur keluarga besar berada?',
-      chatKeyHint: 'joglo + tahun kemerdekaan (contoh dapat diubah pengurus)',
-      familyName: 'Keluarga Besar Wiryosudarmo',
-      originCity: 'Yogyakarta',
-      updatedBy: adminUid,
-      updatedAt: now,
-    };
-
-    for (const m of members) {
-      draft.familyMembers[m.id] = {
-        ...m,
-        gender: m.gender as Gender,
-        createdBy: adminUid,
-        createdAt: now,
-        updatedAt: now,
-      };
-    }
-
-    for (const b of board) {
-      draft.boardContacts[b.id] = {
-        ...b,
-        visibility: 'family',
-        createdBy: adminUid,
-        createdAt: now,
-        updatedAt: now,
-      };
-    }
-
-    for (const a of albums) {
-      draft.albums[a.id] = {
-        ...a,
-        visibility: 'family',
-        createdBy: adminUid,
-        createdByName: adminName,
-        createdAt: now,
-        updatedAt: now,
-      };
-    }
-
-    for (const p of photos) {
-      draft.photos[p.id] = {
-        ...p,
-        visibility: 'family',
-        uploaderId: adminUid,
-        uploaderName: adminName,
-        createdAt: now,
-      };
-    }
-
-    for (const ev of events) {
-      draft.events[ev.id] = {
-        ...ev,
-        category: ev.category as EventCategory,
-        createdBy: adminUid,
-        createdAt: now,
-        updatedAt: now,
-      };
-    }
-
-    draft.notifications['notif_welcome'] = {
-      id: 'notif_welcome',
-      title: 'Arsip Silsilah Keluarga Telah Siap',
-      body: `Data awal Keluarga Besar Wiryosudarmo sudah dimuat. Jadwal rapat terdekat pada ${inFourDays}.`,
-      type: 'announcement',
-      targetScope: 'all',
-      targetUid: '',
-      relatedTab: 'tree',
-      createdBy: adminUid,
-      createdAt: now,
-    };
+  await seedDemoApi({
+    members,
+    boardContacts: board,
+    albums,
+    photos,
+    events,
   });
 }

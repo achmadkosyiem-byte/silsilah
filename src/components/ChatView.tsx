@@ -1,38 +1,40 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { KeyRound, Lock, LockOpen, Send, ShieldCheck, Trash2 } from 'lucide-react';
 import type { ChatChannel, ChatMessage, SecuritySettings } from '../types';
 import { decryptMessage, encryptMessage } from '../lib/crypto';
 import { getRelativeTimeID } from '../lib/dates';
-import { createTimestamp, mutateLocalDb, subscribeLocalDb } from '../lib/localStore';
-import { clip, FIELD_LIMITS, sanitizeId } from '../lib/validation';
 
 interface ChatViewProps {
+  chatMessages: ChatMessage[];
   currentUid: string;
   currentUserName: string;
   isAdmin: boolean;
   securitySettings: SecuritySettings | null;
   prefillMessage?: string;
   onClearPrefill?: () => void;
+  onSendMessage: (payload: { channel: ChatChannel; ciphertext: string; iv: string; keyHint: string }) => Promise<void>;
+  onDeleteMessage: (id: string) => Promise<void>;
 }
 
 const CHANNEL_META: Record<ChatChannel, { label: string; desc: string }> = {
   umum: { label: 'Keluarga Umum', desc: 'Diskusi dan kabar harian seluruh anggota' },
   acara: { label: 'Koordinasi Acara', desc: 'Persiapan arisan, reuni, dan syukuran' },
-  pengurus: { label: 'Ruang Pengurus', desc: 'Koordinasi internal khusus pengurus' },
+  pengurus: { label: 'Ruang Pengurus', desc: 'Koordinasi internal koordinator & pengurus' },
 };
 
 const STORAGE_KEY = 'sanak_e2e_chat_passphrase';
 
 export const ChatView: React.FC<ChatViewProps> = ({
+  chatMessages,
   currentUid,
-  currentUserName,
   isAdmin,
   securitySettings,
   prefillMessage,
   onClearPrefill,
+  onSendMessage,
+  onDeleteMessage,
 }) => {
   const [channel, setChannel] = useState<ChatChannel>('umum');
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [decryptedMap, setDecryptedMap] = useState<Record<string, string | null>>({});
   const [passphrase, setPassphrase] = useState<string>(() => {
     try {
@@ -54,23 +56,17 @@ export const ChatView: React.FC<ChatViewProps> = ({
     }
   }, [prefillMessage, onClearPrefill]);
 
-  // Real-time local storage listener scoped by channel
   useEffect(() => {
     if (channel === 'pengurus' && !isAdmin) {
       setChannel('umum');
-      return;
     }
-    const unsub = subscribeLocalDb((snap) => {
-      const list = Object.values(snap.chatMessages).filter((m) => m.channel === channel);
-      list.sort((a, b) => {
-        const ta = a.createdAt?.toMillis?.() ?? Date.now();
-        const tb = b.createdAt?.toMillis?.() ?? Date.now();
-        return ta - tb;
-      });
-      setMessages(list);
-    });
-    return unsub;
   }, [channel, isAdmin]);
+
+  const messages = useMemo(() => {
+    return chatMessages
+      .filter((m) => m.channel === channel)
+      .sort((a, b) => (a.createdAt?.toMillis?.() ?? 0) - (b.createdAt?.toMillis?.() ?? 0));
+  }, [chatMessages, channel]);
 
   // Client-side AES-GCM-256 decryption
   useEffect(() => {
@@ -128,21 +124,13 @@ export const ChatView: React.FC<ChatViewProps> = ({
     if (!passphrase || !draft.trim()) return;
     setSending(true);
     setError(null);
-    const id = sanitizeId('msg');
     try {
       const { ciphertext, iv, keyHint } = await encryptMessage(draft.trim(), passphrase);
-      mutateLocalDb((draftDb) => {
-        draftDb.chatMessages[id] = {
-          id,
-          channel,
-          ciphertext: ciphertext.slice(0, 4000),
-          iv: iv.slice(0, 64),
-          keyHint: keyHint.slice(0, 40),
-          senderId: currentUid,
-          senderName: clip(currentUserName || 'Anggota', FIELD_LIMITS.displayName),
-          senderIsAdmin: isAdmin,
-          createdAt: createTimestamp(),
-        };
+      await onSendMessage({
+        channel,
+        ciphertext: ciphertext.slice(0, 4000),
+        iv: iv.slice(0, 64),
+        keyHint: keyHint.slice(0, 40),
       });
       setDraft('');
     } catch (err) {
@@ -153,9 +141,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
   };
 
   const handleDelete = async (id: string) => {
-    mutateLocalDb((draftDb) => {
-      delete draftDb.chatMessages[id];
-    });
+    await onDeleteMessage(id);
   };
 
   const availableChannels: ChatChannel[] = isAdmin ? ['umum', 'acara', 'pengurus'] : ['umum', 'acara'];

@@ -1,0 +1,24 @@
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+
+  # Teruskan header Authorization ke PHP (penting pada FastCGI / PHP-FPM)
+  RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
+
+  # Blokir akses langsung ke folder data & file database SQLite
+  RewriteRule ^data/ - [F,L]
+  RewriteRule \.(db|sqlite|sqlite3|wal|shm|bak)$ - [F,L,NC]
+
+  # Arahkan seluruh endpoint /api/* ke index.php
+  RewriteCond %{REQUEST_FILENAME} !-f
+  RewriteCond %{REQUEST_FILENAME} !-d
+  RewriteRule ^(.*)$ index.php [QSA,L]
+</IfModule>
+
+<FilesMatch "\.(db|sqlite|sqlite3|wal|shm)$">
+  <IfModule mod_authz_core.c>
+    Require all denied
+  </IfModule>
+  <IfModule !mod_authz_core.c>
+    Deny from all
+  </IfModule>
+</FilesMatch>
